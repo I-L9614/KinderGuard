@@ -39,3 +39,25 @@ describe('POST /api/ai/ask', () => {
     await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: '' }).expect(400);
   });
 });
+
+describe('chat history and the classifier route', () => {
+  it('prior turns are passed as context, bounded to 6', async () => {
+    const t = await tokenFor(true); ask.mockClear();
+    const history = Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `הודעה ${i}` }));
+    await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'מאושר', history }).expect(200);
+    expect(ask.mock.calls[0][0].prompt).toContain('הודעה 5'); expect(ask.mock.calls[0][0].prompt).toContain('ההודעה הנוכחית: מאושר');
+    await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'x', history: new Array(7).fill({ role: 'user', text: 'a' }) }).expect(400);
+  });
+  it('route answers only with a listed candidate, otherwise chat; needs AI access', async () => {
+    await request(app).post('/api/ai/route').send({ prompt: 'x', candidates: ['team'] }).expect(401);
+    const off = await tokenFor(false);
+    await request(app).post('/api/ai/route').set('Authorization', `Bearer ${off}`).send({ prompt: 'x', candidates: ['team'] }).expect(403);
+    const t = await tokenFor(true);
+    ask.mockResolvedValueOnce({ text: 'team', usage: {}, costUsd: 0 });
+    expect((await request(app).post('/api/ai/route').set('Authorization', `Bearer ${t}`).send({ prompt: 'x', candidates: ['team', 'licenses'] }).expect(200)).body.mode).toBe('team');
+    ask.mockResolvedValueOnce({ text: 'agreements', usage: {}, costUsd: 0 });
+    expect((await request(app).post('/api/ai/route').set('Authorization', `Bearer ${t}`).send({ prompt: 'x', candidates: ['team', 'licenses'] }).expect(200)).body.mode).toBe('chat');
+    ask.mockRejectedValueOnce(new Error('boom'));
+    expect((await request(app).post('/api/ai/route').set('Authorization', `Bearer ${t}`).send({ prompt: 'x', candidates: ['team'] }).expect(200)).body.mode).toBe('chat');
+  });
+});

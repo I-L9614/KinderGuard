@@ -36,13 +36,13 @@ describe('AI page', () => {
     await boot({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true });
     document.querySelector('[data-page="ai"]').click(); await flush();
     expect(document.querySelectorAll('.ai-idea').length).toBe(3);
-    expect(document.querySelector('.ai-note').textContent).toContain('לא רואה את נתוני המערכת');
+    expect(document.querySelector('.ai-note').textContent).toContain('מזהה לבד');
     document.querySelector('#aiForm textarea').value = 'שלום';
     document.getElementById('aiForm').dispatchEvent(new Event('submit', { cancelable: true })); await flush();
     expect(document.getElementById('aiLog').textContent).toContain('שלום');
     expect(document.getElementById('aiLog').textContent).toContain('תשובה לדוגמה');
     const call = global.fetch.mock.calls.find((c) => String(c[0]) === '/api/ai/ask');
-    expect(JSON.parse(call[1].body)).toEqual({ prompt: 'שלום' });
+    expect(JSON.parse(call[1].body)).toEqual({ prompt: 'שלום', history: [] });
   });
   it('shows the server error', async () => {
     askImpl = () => { const e = new Error('Daily AI call limit reached'); e.status = 429; throw e; };

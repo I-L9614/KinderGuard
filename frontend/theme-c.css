@@ -328,3 +328,4 @@ input,select,textarea{accent-color:#10231f}
   body.ai-kb .mobile-tabbar,body.ai-kb .mobile-more{display:none}
   body.ai-kb.has-mobile-nav{padding-bottom:8px}
 }
+.ai-via{display:block;margin-bottom:6px;color:#6b7d78;font-size:12px;font-weight:700}

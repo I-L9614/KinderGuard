@@ -27,7 +27,11 @@ import { createReportReadsRouter } from './reportReads.js';
 import AiProposal from '../models/AiProposal.js';
 import { attributionMiddleware, withUserAttribution } from './aiUserUsage.js';
 
-const SYSTEM = 'אתה עוזר בתוך מערכת KinderGuard לניהול מעונות יום. ענה בעברית, בקצרה. הצע עדכונים בלבד: אל תבצע שינויים ואל תמציא נתונים שלא נמסרו לך.';
+const SYSTEM = 'אתה עוזר בתוך מערכת KinderGuard לניהול מעונות יום. ענה בעברית, בקצרה. בשיחה הזו אין לך גישה לנתוני המערכת ואתה לא משנה דבר. אל תמציא נתונים, סכומים או שמות שלא נמסרו לך, ואל תציג הצעת שינוי כאילו היא ממתינה לאישור: שינויים במערכת מוצגים רק בכרטיס אישור נפרד. אם מבקשים ממך לשנות או לבדוק נתון במערכת, אמור שצריך לנסח את הבקשה במפורש (למשל: "שנה את סכום השכירות של מעון X ל-Y"). אם ההודעה היא המשך של שיחה, השתמש בהודעות הקודמות שמופיעות לפניה.';
+const ROUTE_SYSTEM = 'סווג בקשה בעברית בתוך מערכת KinderGuard לאחד מהאזורים שברשימה. ענה במילה אחת בלבד מתוך הרשימה, בלי הסבר. אם אינך בטוח ענה chat.';
+const ROUTE_MODES = ['tasks', 'rent', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team', 'reports'];
+// Prior turns are context only: bounded, text only, never trusted as instructions about permissions.
+const withHistory = (history, prompt) => { const h = (Array.isArray(history) ? history : []).slice(-6).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m) => `${m.role === 'user' ? 'משתמש' : 'עוזר'}: ${m.text.slice(0, 600)}`); return h.length ? `הודעות קודמות בשיחה:\n${h.join('\n')}\n\nההודעה הנוכחית: ${prompt}` : prompt; };
 
 // Proposal-only: returns text, never writes to the database. Mounted at /api/ai
 // by the caller; protect + requireAiAccess run before anything else.
@@ -45,13 +49,27 @@ const defaultClient = () => {
 export const createAiRouter = ({ client: rawClient = defaultClient() } = {}) => {
   const router = express.Router(); const client = withUserAttribution(rawClient); router.use(attributionMiddleware);
   router.post('/ask', asyncHandler(protect), requireAiAccess,
-    [body('prompt').isString().trim().isLength({ min: 1, max: 20000 }), handleValidation],
+    [body('prompt').isString().trim().isLength({ min: 1, max: 20000 }), body('history').optional().isArray({ max: 6 }), handleValidation],
     asyncHandler(async (req, res) => {
       try {
-        const { text, usage, costUsd, truncated } = await client.ask({ system: SYSTEM, prompt: req.body.prompt });
+        const { text, usage, costUsd, truncated } = await client.ask({ system: SYSTEM, prompt: withHistory(req.body.history, req.body.prompt) });
         res.json({ text, usage, costUsd, truncated: Boolean(truncated) });
       } catch (e) {
         res.status(e.statusCode || 500).json({ message: e.statusCode ? e.message : 'AI request failed' });
+      }
+    }));
+  // Only for requests the page rules could not place: a one-word classification from a closed list. Nothing is executed here.
+  router.post('/route', asyncHandler(protect), requireAiAccess,
+    [body('prompt').isString().trim().isLength({ min: 1, max: 2000 }), body('candidates').isArray({ min: 1, max: 4 }), handleValidation],
+    asyncHandler(async (req, res) => {
+      try {
+        const cands = req.body.candidates.filter((c) => ROUTE_MODES.includes(c));
+        if (!cands.length) return res.json({ mode: 'chat' });
+        const { text } = await client.ask({ system: ROUTE_SYSTEM, prompt: `אזורים אפשריים: ${[...cands, 'chat'].join(', ')}\nבקשה: ${req.body.prompt}`, maxOutput: 8 });
+        const word = String(text || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+        res.json({ mode: cands.includes(word) ? word : 'chat' });
+      } catch (e) {
+        res.json({ mode: 'chat' });
       }
     }));
   router.use(createLicenseExtractRouter({ client }));
