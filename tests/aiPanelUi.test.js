@@ -42,7 +42,7 @@ describe('AI page', () => {
     expect(document.getElementById('aiLog').textContent).toContain('שלום');
     expect(document.getElementById('aiLog').textContent).toContain('תשובה לדוגמה');
     const call = global.fetch.mock.calls.find((c) => String(c[0]) === '/api/ai/ask');
-    expect(JSON.parse(call[1].body)).toEqual({ prompt: 'שלום', history: [] });
+    expect(JSON.parse(call[1].body)).toEqual({ prompt: 'שלום', history: [], duplicate: false });
   });
   it('shows the server error', async () => {
     askImpl = () => { const e = new Error('Daily AI call limit reached'); e.status = 429; throw e; };

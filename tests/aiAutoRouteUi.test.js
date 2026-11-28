@@ -69,4 +69,43 @@ describe('AI automatic routing (one chat, no mode switch)', () => {
     const asks = global.fetch.mock.calls.filter((c) => String(c[0]) === '/api/ai/ask');
     expect(JSON.parse(asks[1][1].body).history.length).toBe(2);
   });
+  it('after a card is approved, a follow-up question carries the card and its status to the model', async () => {
+    askImpl = () => ({ text: 'כן, העדכון בוצע ונשמר.', action: null }); calls.length = 0;
+    await boot({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true });
+    document.querySelector('[data-page="ai"]').click(); await flush();
+    await sendText('תחליף את הסכום של השכירות במעון מרכז שפירא תחת רשות מ.א שפיר מ 2000 ל 20,000');
+    await sendText('הביצוע בוצע?');
+    const ask = global.fetch.mock.calls.filter((c) => String(c[0]) === '/api/ai/ask').pop();
+    const body = JSON.parse(ask[1].body);
+    expect(body.history.some((h) => h.role === 'assistant' && h.text.includes('[ממתין לאישור]') && h.text.includes('מרכז שפירא'))).toBe(true);
+    expect(body.history[0].role).toBe('user'); expect(body.duplicate).toBe(false);
+    expect(document.getElementById('aiLog').textContent).toContain('העדכון בוצע ונשמר');
+  });
+  it('a model action in mid-conversation runs the proposal flow with the rewritten, self-contained request', async () => {
+    askImpl = (o) => (JSON.parse(o.body).prompt === 'ועכשיו אותו דבר ל-30,000' ? { text: 'מכין הצעה לאישור', action: { mode: 'agreements', prompt: 'תחליף את הסכום של השכירות במעון מרכז שפירא מ 20,000 ל 30,000' } } : { text: 'x' }); calls.length = 0;
+    await boot({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true });
+    document.querySelector('[data-page="ai"]').click(); await flush();
+    await sendText('תחליף את הסכום של השכירות במעון מרכז שפירא תחת רשות מ.א שפיר מ 2000 ל 20,000');
+    await sendText('ועכשיו אותו דבר ל-30,000');
+    const agr = calls.filter((c) => c[0] === 'agr'); expect(agr.length).toBe(2);
+    expect(JSON.parse(agr[1][1]).prompt).toContain('30,000');
+    expect(document.getElementById('aiLog').textContent).toContain('מכין הצעה לאישור');
+  });
+  it('the same request typed again while its card is pending is flagged as a repeat', async () => {
+    askImpl = () => ({ text: 'זו בקשה כפולה, ההצעה הקודמת עדיין ממתינה.', action: null }); calls.length = 0;
+    await boot({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true });
+    document.querySelector('[data-page="ai"]').click(); await flush();
+    const q = 'תחליף את הסכום של השכירות במעון מרכז שפירא תחת רשות מ.א שפיר מ 2000 ל 20,000';
+    await sendText(q); await sendText(q);
+    const ask = global.fetch.mock.calls.filter((c) => String(c[0]) === '/api/ai/ask').pop();
+    expect(JSON.parse(ask[1].body).duplicate).toBe(true);
+    expect(calls.filter((c) => c[0] === 'agr').length).toBe(1);
+  });
+  it('if the model call fails mid-conversation, a clear request still reaches its flow', async () => {
+    askImpl = () => { const e = new Error('x'); e.status = 502; throw e; }; calls.length = 0;
+    await boot({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true });
+    document.querySelector('[data-page="ai"]').click(); await flush();
+    await sendText('שלום'); await sendText('תחליף את הסכום של השכירות במעון מרכז שפירא תחת רשות מ.א שפיר מ 2000 ל 20,000');
+    expect(calls.filter((c) => c[0] === 'agr').length).toBe(1);
+  });
 });

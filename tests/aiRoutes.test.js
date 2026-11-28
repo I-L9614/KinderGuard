@@ -40,13 +40,33 @@ describe('POST /api/ai/ask', () => {
   });
 });
 
+describe('conversation reply with optional action', () => {
+  it('returns the reply and a validated action; plain text stays plain; admin-only modes are dropped for managers', async () => {
+    const t = await tokenFor(true);
+    ask.mockResolvedValueOnce({ text: '{"reply":"מכין הצעה לאישור","action":{"mode":"tasks","prompt":"סגור את משימת התשלום לספק"}}', usage: {}, costUsd: 0 });
+    const r = await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'סגור אותה', history: [{ role: 'assistant', text: 'משימה: תשלום לספק' }] }).expect(200);
+    expect(r.body.text).toBe('מכין הצעה לאישור'); expect(r.body.action).toEqual({ mode: 'tasks', prompt: 'סגור את משימת התשלום לספק' });
+    ask.mockResolvedValueOnce({ text: 'סתם תשובה', usage: {}, costUsd: 0 });
+    const r2 = await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'היי' }).expect(200);
+    expect(r2.body).toMatchObject({ text: 'סתם תשובה', action: null });
+    ask.mockResolvedValueOnce({ text: '{"reply":"x","action":{"mode":"hack","prompt":"y"}}', usage: {}, costUsd: 0 });
+    expect((await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'a' }).expect(200)).body.action).toBeNull();
+  });
+  it('flags a repeated request to the model and tells it never to claim no access', async () => {
+    const t = await tokenFor(true); ask.mockClear();
+    await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'פתח משימה', duplicate: true }).expect(200);
+    expect(ask.mock.calls[0][0].prompt).toContain('בקשה חוזרת'); expect(ask.mock.calls[0][0].system).toContain('כפילויות');
+    expect(ask.mock.calls[0][0].system).not.toContain('אין לך גישה לנתוני המערכת ');
+  });
+});
+
 describe('chat history and the classifier route', () => {
-  it('prior turns are passed as context, bounded to 6', async () => {
+  it('prior turns are passed as context, bounded to 16', async () => {
     const t = await tokenFor(true); ask.mockClear();
     const history = Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `הודעה ${i}` }));
     await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'מאושר', history }).expect(200);
-    expect(ask.mock.calls[0][0].prompt).toContain('הודעה 5'); expect(ask.mock.calls[0][0].prompt).toContain('ההודעה הנוכחית: מאושר');
-    await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'x', history: new Array(7).fill({ role: 'user', text: 'a' }) }).expect(400);
+    expect(ask.mock.calls[0][0].prompt).toContain('הודעה 5'); expect(ask.mock.calls[0][0].prompt).toContain('ההודעה הנוכחית של המשתמש: מאושר');
+    await request(app).post('/api/ai/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'x', history: new Array(17).fill({ role: 'user', text: 'a' }) }).expect(400);
   });
   it('route answers only with a listed candidate, otherwise chat; needs AI access', async () => {
     await request(app).post('/api/ai/route').send({ prompt: 'x', candidates: ['team'] }).expect(401);

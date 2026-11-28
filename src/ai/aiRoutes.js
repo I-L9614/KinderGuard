@@ -27,11 +27,21 @@ import { createReportReadsRouter } from './reportReads.js';
 import AiProposal from '../models/AiProposal.js';
 import { attributionMiddleware, withUserAttribution } from './aiUserUsage.js';
 
-const SYSTEM = 'אתה עוזר בתוך מערכת KinderGuard לניהול מעונות יום. ענה בעברית, בקצרה. בשיחה הזו אין לך גישה לנתוני המערכת ואתה לא משנה דבר. אל תמציא נתונים, סכומים או שמות שלא נמסרו לך, ואל תציג הצעת שינוי כאילו היא ממתינה לאישור: שינויים במערכת מוצגים רק בכרטיס אישור נפרד. אם מבקשים ממך לשנות או לבדוק נתון במערכת, אמור שצריך לנסח את הבקשה במפורש (למשל: "שנה את סכום השכירות של מעון X ל-Y"). אם ההודעה היא המשך של שיחה, השתמש בהודעות הקודמות שמופיעות לפניה.';
+const MODE_HELP = { tasks: 'משימות (פתיחה, עדכון, סגירה, מחיקה)', reports: 'קריאת נתונים: אישורים ופקיעות, משימות, סניפים, התראות, שכירות, צוות, סיכומים', rent: 'סימון תשלומי שכירות (נמסר/נפרע)', agreements: 'הסכמי שכירות (סכום, תדירות, יצירה, סגירה)', branches: 'סניפים (פתיחה, עדכון פרטים, מחיקה)', groups: 'תשלום מרוכז', notifications: 'מצב טיפול בהתראות', licenses: 'אישורים (סוגים, ארכיון, מחיקת קובץ)', authorities: 'גופי תשלום (רשויות)', team: 'משתמשים והרשאות' };
+const SYSTEM = `אתה העוזר של מערכת KinderGuard לניהול מעונות יום. אתה מנהל שיחה אחת רצופה עם המשתמש, כמו עוזר אישי חכם: זוכר כל מה שנאמר, מבין הפניות כמו "זה", "אותו סניף", "ומה לגבי השני", ועונה בטבעיות בעברית, בקצרה ובטון חם.
+יש לך גישה למערכת דרך פעולות. ההודעות הקודמות בשיחה כוללות את מה שהוצג למשתמש: תוצאות דוחות, כרטיסי הצעה, והסטטוס של כל הצעה ([בוצע ונשמר], [ממתין לאישור], [בוטל], [נכשל]). השתמש בהן כדי לענות על שאלות המשך ("מה עשית עכשיו?", "מה היה הסכום?", "זה בוצע?") ישירות, בלי לפנות שוב למערכת. לעולם אל תגיד "אין לי גישה לנתוני המערכת".
+כדי לקרוא נתון שלא הופיע בשיחה, או לבצע שינוי, החזר action: {"mode": אחד מ-${Object.keys(MODE_HELP).join(', ')}, "prompt": הבקשה מנוסחת מחדש כמשפט עצמאי ומלא בעברית, עם כל השמות והמספרים שנאמרו בשיחה (לא "אותו סניף" אלא שם הסניף)}. הפעולות: ${Object.entries(MODE_HELP).map(([k, v]) => `${k} = ${v}`).join('; ')}.
+שינויים במערכת לא מתבצעים ישירות: הם מוצגים למשתמש בכרטיס הצעה שהוא מאשר בעצמו. לכן כשמבקשים שינוי, החזר action וכתוב ב-reply משפט קצר כמו "מכין הצעה לאישור" ולא "בוצע". אל תאמר שפעולה בוצעה אלא אם סטטוס ההצעה בשיחה הוא [בוצע ונשמר].
+כפילויות: לפני שאתה מחזיר action, בדוק אם אותה בקשה כבר בוצעה או ממתינה לאישור בשיחה. אם כן, אל תחזיר action. אמור למשתמש שזו כפילות, מה כבר קרה, והצע לבצע שוב רק אם הוא מבקש במפורש. אם ההודעה מסומנת "[סימון מערכת: נראית כמו בקשה חוזרת]", התייחס לכך ברצינות.
+אל תמציא נתונים, סכומים או שמות שלא הופיעו בשיחה. אם חסר פרט הכרחי לפעולה, שאל שאלה אחת קצרה במקום להחזיר action.
+החזר JSON בלבד, בלי טקסט מסביב: {"reply": "...", "action": null או {"mode":"...","prompt":"..."}}.`;
 const ROUTE_SYSTEM = 'סווג בקשה בעברית בתוך מערכת KinderGuard לאחד מהאזורים שברשימה. ענה במילה אחת בלבד מתוך הרשימה, בלי הסבר. אם אינך בטוח ענה chat.';
 const ROUTE_MODES = ['tasks', 'rent', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team', 'reports'];
 // Prior turns are context only: bounded, text only, never trusted as instructions about permissions.
-const withHistory = (history, prompt) => { const h = (Array.isArray(history) ? history : []).slice(-6).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m) => `${m.role === 'user' ? 'משתמש' : 'עוזר'}: ${m.text.slice(0, 600)}`); return h.length ? `הודעות קודמות בשיחה:\n${h.join('\n')}\n\nההודעה הנוכחית: ${prompt}` : prompt; };
+const withHistory = (history, prompt, duplicate) => { const h = (Array.isArray(history) ? history : []).slice(-16).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m) => `${m.role === 'user' ? 'משתמש' : 'עוזר'}: ${m.text.slice(0, 1500)}`); const cur = `${duplicate ? '[סימון מערכת: נראית כמו בקשה חוזרת]\n' : ''}${prompt}`; return h.length ? `השיחה עד כה:\n${h.join('\n')}\n\nההודעה הנוכחית של המשתמש: ${cur}` : cur; };
+// The model answers in JSON {reply, action}. Anything unparseable is shown as plain text; an action is kept only for a known mode the caller may use.
+const ACTION_MODES = [...ROUTE_MODES, 'reports']; const ADMIN_ONLY_MODES = ['rent', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team'];
+export const parseConverse = (raw, role) => { const t = String(raw || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, ''); let o = null; try { o = JSON.parse(t); } catch { const m = t.match(/\{[\s\S]*\}/); if (m) { try { o = JSON.parse(m[0]); } catch { /* plain text */ } } } if (!o || typeof o !== 'object') return { text: String(raw || '').trim(), action: null }; const a = o.action && typeof o.action === 'object' ? o.action : null; const text = typeof o.reply === 'string' ? o.reply.trim() : ''; if (!a || !ACTION_MODES.includes(a.mode) || typeof a.prompt !== 'string' || !a.prompt.trim()) return { text, action: null }; if (ADMIN_ONLY_MODES.includes(a.mode) && role !== 'Admin') return { text: text || 'הפעולה הזו זמינה למנהלים בלבד.', action: null }; return { text, action: { mode: a.mode, prompt: a.prompt.trim().slice(0, 900) } }; };
 
 // Proposal-only: returns text, never writes to the database. Mounted at /api/ai
 // by the caller; protect + requireAiAccess run before anything else.
@@ -49,11 +59,12 @@ const defaultClient = () => {
 export const createAiRouter = ({ client: rawClient = defaultClient() } = {}) => {
   const router = express.Router(); const client = withUserAttribution(rawClient); router.use(attributionMiddleware);
   router.post('/ask', asyncHandler(protect), requireAiAccess,
-    [body('prompt').isString().trim().isLength({ min: 1, max: 20000 }), body('history').optional().isArray({ max: 6 }), handleValidation],
+    [body('prompt').isString().trim().isLength({ min: 1, max: 20000 }), body('history').optional().isArray({ max: 16 }), body('duplicate').optional().isBoolean(), handleValidation],
     asyncHandler(async (req, res) => {
       try {
-        const { text, usage, costUsd, truncated } = await client.ask({ system: SYSTEM, prompt: withHistory(req.body.history, req.body.prompt) });
-        res.json({ text, usage, costUsd, truncated: Boolean(truncated) });
+        const { text: raw, usage, costUsd, truncated } = await client.ask({ system: SYSTEM, prompt: withHistory(req.body.history, req.body.prompt, req.body.duplicate === true) });
+        const { text, action } = parseConverse(raw, req.user?.role);
+        res.json({ text, action, usage, costUsd, truncated: Boolean(truncated) });
       } catch (e) {
         res.status(e.statusCode || 500).json({ message: e.statusCode ? e.message : 'AI request failed' });
       }
