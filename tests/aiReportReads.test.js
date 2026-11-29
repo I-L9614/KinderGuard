@@ -248,7 +248,7 @@ describe('POST /api/ai/reports/ask', () => {
     const ex = (await request(app).post('/api/ai/reports/export-licenses').set('Authorization', `Bearer ${t}`).send({ report: 'licenses_missing', types: all.exportParams.types }).expect(200)).body; expect(ex.count).toBe(3);
     // an unrelated reply is a fresh request (model is asked), and a forged option name is refused
     ask.mockResolvedValueOnce({ text: JSON.stringify({ report: null }), costUsd: 0 }); await post({ prompt: 'מה מזג האוויר', clarify: q.clarify }); expect(ask.mock.calls.length).toBe(calls + 1);
-    const forged = await post({ prompt: 'כולם', clarify: { base: q.clarify.base, options: ['לא קיים'] } }); expect(forged.report).toBe(null); expect(forged.message).toContain('לא נמצא סוג אישור');
+    const forged = await post({ prompt: 'כולם', clarify: { field: 'type', base: q.clarify.base, options: ['לא קיים'] } }); expect(forged.report).toBe(null); expect(forged.message).toContain('לא נמצא סוג אישור');
   });
 
   it('rent_month: one calendar month across branches, not-handled first, 3 months back only, admin only, own account only', async () => {
@@ -268,6 +268,33 @@ describe('POST /api/ai/reports/ask', () => {
     expect((await go({ report: 'rent_month', monthOffset: 30 })).message).toContain('קדימה');
     expect((await go({ report: 'rent_month' })).report).toBe('rent_month');
     const m = await mk({ aiEnabled: true, role: 'Manager', adminId: u._id }); expect((await go({ report: 'rent_month' }, m.t)).report).toBe(null);
+  });
+
+  it('any unclear branch name asks which one (also a near miss), the answer continues the same report, all-of-them only where a list works', async () => {
+    const L = (await import('../src/models/License.js')).default; const LT = (await import('../src/models/LicenseType.js')).default; const B = (await import('../src/models/Branch.js')).default; const RP = (await import('../src/models/RentPayment.js')).default;
+    const { u, t } = await mk({ aiEnabled: true });
+    const bn = await B.create({ adminId: u._id, name: 'נחל נקרות' }); const bp = await B.create({ adminId: u._id, name: 'נחל נקרות הפארק' }); await B.create({ adminId: u._id, name: 'הרצליה' });
+    const ty = await LT.create({ adminId: u._id, name: 'כיבוי אש שנתי' });
+    await L.create({ branchId: bn._id, licenseTypeId: ty._id, issueDate: new Date('2026-01-01'), expiryDate: new Date('2030-01-01'), createdBy: u._id });
+    await L.create({ branchId: bp._id, licenseTypeId: ty._id, issueDate: new Date('2026-01-01'), expiryDate: new Date('2031-01-01'), createdBy: u._id });
+    await RP.create({ adminId: u._id, agreementId: new mongoose.Types.ObjectId(), branchId: bn._id, authorityId: new mongoose.Types.ObjectId(), branchName: 'נחל נקרות', authorityName: 'עירייה', dueDate: new Date(Date.UTC(2026, 5, 1)), amount: 1000, method: 'cheque' });
+    const post = async (b) => (await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${t}`).send(b).expect(200)).body;
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ report: 'licenses_all', branch: 'נחל' }), costUsd: 0 });
+    const q = await post({ prompt: 'כל האישורים של נחל' });
+    expect(q.clarify.field).toBe('branch'); expect(q.clarify.options.sort()).toEqual(['נחל נקרות', 'נחל נקרות הפארק']); expect(q.clarify.base.report).toBe('licenses_all');
+    const one = await post({ prompt: 'נחל נקרות הפארק', clarify: q.clarify }); expect(one.rows.map((x) => x.branch)).toEqual(['נחל נקרות הפארק']);
+    const all = await post({ prompt: 'כולם', clarify: q.clarify }); expect(all.rows.length).toBe(2); expect(all.exportParams.branches.length).toBe(2);
+    // a near miss ("נקרוס") offers the real names instead of failing
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ report: 'licenses_all', branch: 'נחל נקרוס' }), costUsd: 0 });
+    const near = await post({ prompt: 'אישורים של נחל נקרוס' }); expect(near.clarify.options).toContain('נחל נקרות');
+    // a name that resembles nothing keeps the plain refusal
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ report: 'licenses_all', branch: 'אילת' }), costUsd: 0 });
+    const none = await post({ prompt: 'אישורים של אילת' }); expect(none.clarify).toBeUndefined(); expect(none.message).toContain('לא נמצא סניף');
+    // rent payments take exactly one branch: an answer works, "all" keeps the question open
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ report: 'rent_payments', branch: 'נחל' }), costUsd: 0 });
+    const rq = await post({ prompt: 'תשלומי שכירות של נחל' }); expect(rq.clarify.field).toBe('branch'); expect(rq.clarify.base.report).toBe('rent_payments');
+    const rone = await post({ prompt: 'נחל נקרות', clarify: rq.clarify }); expect(rone.report).toBe('rent_payments'); expect(rone.rows.length).toBe(1);
+    const rall = await post({ prompt: 'כולם', clarify: rq.clarify }); expect(rall.report).toBe(null); expect(rall.message).toContain('רק אחד'); expect(rall.clarify.options.length).toBe(2);
   });
 
   it('licenses_chain: follows replacedBy from the current license, labels unlinked rows apart, needs one branch and one type in the request, own account only', async () => {
@@ -340,7 +367,7 @@ describe('POST /api/ai/reports/ask', () => {
     expect((await go({ report: 'branches_overview', noPayer: true }, 'הסניפים שלי')).report).toBeNull();
     const pay = await go({ report: 'branches_overview', payer: 'עיריית חולון' }, 'הסניפים של עיריית חולון'); expect(pay.rows.map((r) => r.branch)).toEqual(['גן א']); expect(pay.rows[0].payer).toBe('עיריית חולון');
     expect((await go({ report: 'branches_overview', payer: 'חול' }, 'סניפים של חול')).message).toMatch(/עיריית חולון/);
-    expect((await go({ report: 'branches_overview', payer: 'עיריית אילת' }, 'סניפים של עיריית אילת')).message).toMatch(/לא נמצא גוף משלם/);
+    expect((await go({ report: 'branches_overview', payer: 'עיריית אילת' }, 'סניפים של עיריית אילת')).message).toMatch(/לא (נמצא|מצאתי) גוף משלם/);
     const nm = await go({ report: 'branches_overview', name: 'ב' }, 'סניפים ששמם מכיל ב'); expect(nm.rows.map((r) => r.branch)).toEqual(['גן ב']);
     const m = await mk({ aiEnabled: true, role: 'Manager', adminId: u._id, accessibleBranches: [b1._id, b2._id] });
     const mr = await go({ report: 'branches_overview', status: 'Suspended' }, 'הסניפים המושעים', m.t); expect(mr.rows.map((r) => r.branch)).toEqual(['גן ב']); expect(JSON.stringify(mr)).not.toContain('payer'); expect(JSON.stringify(mr)).not.toContain('עיריית');
