@@ -70,6 +70,37 @@ export const refreshToken = async (req, res) => {
   // user, forcing a fresh sign-in on all devices. Expired-only tokens are
   // never treated as replay (handled above).
   if (tokenDoc.revoked) {
+    // A revoked token that WAS rotated (has a replacement) whose replacement
+    // is still live is almost always a legitimate client that missed the
+    // rotation response: an app killed mid-refresh, a lost Set-Cookie, or two
+    // contexts racing one cookie jar. Nuking every session there punishes the
+    // account owner for his own devices (production showed hundreds of dead
+    // sessions from exactly this). Rotate forward instead: retire the live
+    // replacement and hand the presenter a fresh token. Tokens revoked WITHOUT
+    // a replacement (logout, manual revocation, a previous nuke) keep the
+    // strict theft response below.
+    if (tokenDoc.replacedByToken) {
+      const replacement = await RefreshToken.findOne({ tokenHash: tokenDoc.replacedByToken });
+      if (replacement && !replacement.revoked && replacement.expiresAt > new Date()) {
+        const user = await User.findById(tokenDoc.user);
+        if (user) {
+          logger.info(`refresh: forward-rotation for user ${tokenDoc.user} (missed rotation response or context race)`);
+          replacement.revoked = true;
+          const newRefresh = await createRefreshToken(user._id, { ip: req.ip, userAgent: req.get('User-Agent') });
+          replacement.replacedByToken = newRefresh.tokenHash;
+          await replacement.save();
+          res.cookie('refreshToken', newRefresh.token, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'lax',
+            maxAge: REFRESH_TOKEN_TTL_MS,
+          });
+          const out = { token: generateAccessToken(user) };
+          if (req.body?.shell === 'android') out.refreshToken = newRefresh.token;
+          return res.json(out);
+        }
+      }
+    }
     const revokedForMs = Date.now() - new Date(tokenDoc.updatedAt).getTime();
     if (revokedForMs > REUSE_GRACE_MS) {
       logger.warn(`refresh replay past grace for user ${tokenDoc.user}: revoking all sessions`);

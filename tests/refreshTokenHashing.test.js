@@ -77,8 +77,10 @@ describe('Android shell session persistence', () => {
     expect(refreshed.body.token).toBeTruthy();
     expect(refreshed.body.refreshToken).toBeTruthy();
     expect(refreshed.body.refreshToken).not.toBe(login.body.refreshToken); // rotated
-    // Rotation revoked the first token: presenting it again within the grace window is rejected.
-    await request(app).post('/api/auth/refresh').send({ shell: 'android', refreshToken: login.body.refreshToken }).expect(401);
+    // Rotation revoked the first token: presenting it again self-heals with a
+    // forward rotation (the app missed the rotation response), never a 401.
+    const again = await request(app).post('/api/auth/refresh').send({ shell: 'android', refreshToken: login.body.refreshToken }).expect(200);
+    expect(again.body.refreshToken).toBeTruthy();
   });
 
   it('never exposes the refresh token in a body without the shell flag', async () => {

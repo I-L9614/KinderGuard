@@ -50,18 +50,17 @@ describe('Refresh token reuse detection', () => {
 
     const userId = (await RefreshToken.findOne({ tokenHash: crypto.createHash('sha256').update(raw1).digest('hex') })).user;
 
-    // Immediate replay of raw1: treated as a race, 401 but no family revocation.
-    await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${raw1}`]).expect(401);
-    expect(await activeCount(userId)).toBe(2);
+    // Immediate replay of raw1: the holder of a rotated-out token self-heals
+    // with a forward rotation (no rejection, no family revocation).
+    await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${raw1}`]).expect(200);
+    expect(await activeCount(userId)).toBeGreaterThanOrEqual(2);
 
     // Both live sessions still refresh fine.
     await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${raw2}`]).expect(200);
     await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${raw3}`]).expect(200);
   });
 
-  it('a replay after the grace window revokes every active session of the user', async () => {
-    const email = `theft-${Date.now()}@example.com`;
-    const reg = await request(app).post('/api/users/register').send({ name: 'Theft Admin', email, password: 'Password123' }).expect(403); // only first admin self-registers
+  it('a replay of a rotated-out token past the grace window rotates forward instead of revoking the family', async () => {
     const admin = await mongoose.connection.db.collection('users').findOne({ email: /reuse-/ });
     const userId = admin._id;
 
@@ -72,24 +71,48 @@ describe('Refresh token reuse detection', () => {
     const rawB = cookieToken(loginB);
     expect(rawA && rawB).toBeTruthy();
 
-    // Rotate rawA (the legitimate holder), then pretend the rotated-out rawA
-    // is replayed by an attacker well after the grace window: backdate the
-    // revocation timestamp instead of waiting 30s.
+    // Rotate rawA (the legitimate holder), then pretend its client missed the
+    // rotation response (app killed mid-refresh): it still holds rawA, and the
+    // revocation is well past the grace window.
     const refreshed = await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawA}`]).expect(200);
     const rawA2 = cookieToken(refreshed);
     const rotatedDoc = await RefreshToken.findOne({ tokenHash: crypto.createHash('sha256').update(rawA).digest('hex') });
     expect(rotatedDoc.revoked).toBe(true);
     await RefreshToken.updateOne({ _id: rotatedDoc._id }, { $set: { updatedAt: new Date(Date.now() - 60000) } }, { timestamps: false });
 
-    const before = await activeCount(userId);
-    expect(before).toBeGreaterThanOrEqual(2);
+    // The missed-response replay: forward-rotation, NOT a family revocation.
+    const forward = await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawA}`]).expect(200);
+    const rawA3 = cookieToken(forward);
+    expect(rawA3).toBeTruthy();
+    expect(forward.body.token).toBeTruthy();
+
+    // The replacement rawA2 was retired by the forward rotation; presenting
+    // it also rotates forward (every stale holder self-heals), and the second
+    // device rawB is untouched and still refreshes. No family revocation.
+    await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawA2}`]).expect(200);
+    await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawB}`]).expect(200);
+    expect(await activeCount(userId)).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a replay of a logged-out token (no rotation replacement) past the grace window still revokes every active session', async () => {
+    const admin = await mongoose.connection.db.collection('users').findOne({ email: /reuse-/ });
+    const userId = admin._id;
+
+    const loginA = await request(app).post('/api/users/login').send({ email: admin.email, password: 'Password123' }).expect(200);
+    const rawA = cookieToken(loginA);
+    const loginB = await request(app).post('/api/users/login').send({ email: admin.email, password: 'Password123' }).expect(200);
+    const rawB = cookieToken(loginB);
+
+    // Logout revokes WITHOUT a replacement; backdate it past the grace window.
+    await request(app).post('/api/auth/logout').set('Cookie', [`refreshToken=${rawA}`]).expect(204);
+    const revokedDoc = await RefreshToken.findOne({ tokenHash: crypto.createHash('sha256').update(rawA).digest('hex') });
+    expect(revokedDoc.revoked).toBe(true);
+    expect(revokedDoc.replacedByToken).toBeFalsy();
+    await RefreshToken.updateOne({ _id: revokedDoc._id }, { $set: { updatedAt: new Date(Date.now() - 60000) } }, { timestamps: false });
 
     // The replay: 401, and every remaining active session of the user dies.
     await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawA}`]).expect(401);
     expect(await activeCount(userId)).toBe(0);
-
-    // Neither the replacement nor the second device can refresh any more.
-    await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawA2}`]).expect(401);
     await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawB}`]).expect(401);
   });
 
