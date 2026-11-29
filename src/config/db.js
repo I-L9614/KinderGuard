@@ -46,6 +46,11 @@ const connectDB = async () => {
   // logins are unaffected.
   const { default: User } = await import('../models/User.js');
   await settleModelInit(User);
+  // Same boot-readiness proof for the license uniqueness guard: creation reads
+  // the live index list (utils/licenseIndex.js) and fails closed until the
+  // autoIndex build finishes, so settle it here before the app accepts traffic.
+  const { default: License } = await import('../models/License.js');
+  await settleModelInit(License);
   if (!(await verifyNameKeyIndex(conn.connection))) {
     console.error('users nameKey_1 index missing or wrong shape: name creation/rename refuses until scripts/ensureNameKeyIndex.mjs runs. Logins unaffected.');
   }
