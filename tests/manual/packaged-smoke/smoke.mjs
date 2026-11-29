@@ -87,7 +87,7 @@ ok('first launch without .env enters client mode and loads the hosted server URL
 const badMarker = path.join(userData, '.startup-error-shown');
 fs.rmSync(badMarker, { force: true });
 fs.writeFileSync(envFile, 'MONGO_URI=mongodb://127.0.0.1:9/kg-smoke\nJWT_SECRET=smoke-secret\n');
-const badRun = spawn(exe, [], { stdio: 'ignore' });
+const badRun = spawn(exe, [], { stdio: 'ignore', env: { ...process.env, KINDERGUARD_EMBEDDED: '1' } });
 let badMarkerSeen = false;
 for (let i = 0; i < 45 && !badMarkerSeen; i++) {
   await sleep(2000);
@@ -114,7 +114,7 @@ try {
   fs.rmSync(appLog, { force: true });
   // A numeric fd works cross-platform; a WriteStream is rejected on Windows.
   const appLogFd = fs.openSync(appLog, 'w');
-  child = spawn(exe, ['--remote-debugging-port=9223'], { stdio: ['ignore', appLogFd, appLogFd] });
+  child = spawn(exe, ['--remote-debugging-port=9223'], { stdio: ['ignore', appLogFd, appLogFd], env: { ...process.env, KINDERGUARD_EMBEDDED: '1' } });
   let healthy = false;
   let uiServed = false;
   for (let i = 0; i < 60 && !healthy; i++) {
