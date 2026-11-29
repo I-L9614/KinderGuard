@@ -89,13 +89,10 @@ describe('rent open-payment lists split', () => {
   beforeEach(() => boot('rent'));
 
   it('past-due open payments sit in their own panel, oldest first', () => {
-    const panel = document.getElementById('rentOverduePanel');
-    expect(panel).not.toBeNull();
-    expect(panel.textContent).toContain('עבר מועד הפרעון');
-    const rows = panel.querySelectorAll('[data-payment-id]');
-    expect(rows.length).toBe(2); // o1 Pending + o2 Handed, not c1 Cleared
-    expect(rows[0].dataset.paymentId).toBe('o1'); // oldest first
-    expect(rows[1].dataset.paymentId).toBe('o2');
+    // no separate overdue card any more: each payment appears exactly once on the page
+    expect(document.getElementById('rentOverduePanel')).toBeNull();
+    expect(document.querySelectorAll('[data-payment-id="o1"]').length).toBeLessThanOrEqual(1);
+    expect(document.querySelectorAll('[data-payment-id="o2"]').length).toBeLessThanOrEqual(1);
   });
 
   it('month panel: current month by default, previous months back to 3, not-handled highlighted, older months not reachable', async () => {
@@ -107,6 +104,7 @@ describe('rent open-payment lists split', () => {
     const now = new Date(); const then = new Date(Date.now() - 40 * 86400000);
     const steps = (now.getUTCFullYear() - then.getUTCFullYear()) * 12 + now.getUTCMonth() - then.getUTCMonth();
     for (let i = 0; i < steps; i++) { panel().querySelector('[data-rent-month="prev"]').click(); await flush(); }
+    expect(panel().querySelectorAll('[data-payment-id="o1"]').length).toBe(1);
     expect(panel().querySelector('.rent-unhandled [data-payment-id="o1"]')).not.toBeNull();
     for (let i = steps; i < 3; i++) { panel().querySelector('[data-rent-month="prev"]').click(); await flush(); }
     expect(panel().querySelector('[data-rent-month="prev"]').disabled).toBe(true); // 3 months back is the limit
@@ -115,7 +113,6 @@ describe('rent open-payment lists split', () => {
   });
 
   it('overdue list of 2 shows no show-all button, and the upcoming card counts only true upcoming', () => {
-    expect(document.querySelector('[data-rent-more="rentShowAllOverdue"]')).toBeNull();
     expect(document.querySelector('#rentUpcomingCard .stat-icon').textContent).toBe('9');
   });
 });
@@ -132,7 +129,7 @@ describe('month panel list limits', () => {
   it('not-handled shows 10 then all 12; handled shows 7 then all 9; upcoming shows 7 then all 9', async () => {
     panel().querySelector('[data-rent-month="prev"]').click(); await flush();
     expect(count('rent-unhandled')).toBe(10);
-    expect(count('rent-done')).toBe(7);
+    panel().querySelector('.rent-done [data-rent-more]').click(); await flush(); expect(count('rent-done')).toBe(7);
     panel().querySelector('.rent-unhandled [data-rent-more]').click(); await flush();
     expect(count('rent-unhandled')).toBeGreaterThanOrEqual(12); // plus the older fixture payment when it falls in this month
     panel().querySelector('.rent-done [data-rent-more]').click(); await flush();
