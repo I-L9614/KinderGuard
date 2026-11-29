@@ -21,6 +21,8 @@ KinderGuard helps a daycare operator manage permits and renewal work across mult
 
 ## New installation
 
+Since 0.3.27 the desktop app always loads the hosted server (AI requests go through it; no AI key or .env is needed on the PC). The local embedded server below starts only for development: a local `.env` AND the environment variable `KINDERGUARD_EMBEDDED=1`.
+
 From source: copy `.env.example` to `.env`, configure `MONGO_URI`, `JWT_SECRET`, `S3_BUCKET_NAME`, and `S3_REGION`, run `npm install`, then `npm run electron`.
 
 From the Windows installer: the packaged app reads its `.env` from the per-user data folder `%APPDATA%\KinderGuard\.env` - outside the install directory, so updates never overwrite it. On first launch without that file the app says exactly where it goes and offers to open the folder. Copy the existing `.env` there once; only `MONGO_URI` and `JWT_SECRET` are required to start - document storage (S3) is optional until it is activated, and everything else works without it. Data itself lives in the shared cloud database and the same per-user folder (verified identical name between dev and packaged runs), so it carries over from the source-folder setup and between versions. The installer is per-user (no admin needed), installs under `%LOCALAPPDATA%\Programs`, and never touches the data folder or an old source folder.

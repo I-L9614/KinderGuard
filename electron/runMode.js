@@ -1,10 +1,11 @@
 // Decides how the desktop app runs.
 //
-// embedded - the machine has a local .env (the developer's PC): the app
-//   starts its own server on loopback, exactly as before.
-// client - every other install (customers): the installer carries no
-//   secrets, so the app loads the hosted KinderGuard server over HTTPS,
-//   exactly like opening the website in a browser.
+// client - every install: the installer carries no secrets, so the app loads
+//   the hosted KinderGuard server over HTTPS, exactly like opening the website
+//   in a browser. AI requests therefore go through the server, where the AI
+//   key lives, and no key is ever stored on a PC.
+// embedded - development only: a local .env AND KINDERGUARD_EMBEDDED=1 start
+//   the app's own server on loopback.
 //
 // The hosted origin can be overridden with KINDERGUARD_SERVER_URL for tests
 // and for pointing a build at a staging server; production installs use the
@@ -14,7 +15,9 @@ export const DEFAULT_SERVER_URL = 'https://kinderguard-server.onrender.com';
 export const EMBEDDED_APP_URL = 'http://127.0.0.1:4000';
 
 export const resolveRunMode = ({ hasServerConfig, env = process.env } = {}) => {
-  if (hasServerConfig) return { mode: 'embedded', appUrl: EMBEDDED_APP_URL };
+  // A local .env alone no longer starts the embedded server: that server has no AI key, so the assistant failed
+  // on the developer's PC. Embedded mode is opt-in for development (KINDERGUARD_EMBEDDED=1 plus a local .env).
+  if (hasServerConfig && String(env.KINDERGUARD_EMBEDDED || '') === '1') return { mode: 'embedded', appUrl: EMBEDDED_APP_URL };
   const appUrl = String(env.KINDERGUARD_SERVER_URL || DEFAULT_SERVER_URL).replace(/\/+$/, '');
   return { mode: 'client', appUrl };
 };

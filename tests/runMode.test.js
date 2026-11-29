@@ -3,8 +3,16 @@ import { describe, it, expect } from 'vitest';
 import { resolveRunMode, isAllowedNavigation, DEFAULT_SERVER_URL, EMBEDDED_APP_URL } from '../electron/runMode.js';
 
 describe('resolveRunMode', () => {
-  it('runs embedded with its loopback URL when a local .env exists', () => {
-    expect(resolveRunMode({ hasServerConfig: true, env: {} })).toEqual({ mode: 'embedded', appUrl: EMBEDDED_APP_URL });
+  it('runs embedded only when a local .env exists AND KINDERGUARD_EMBEDDED=1 (development)', () => {
+    expect(resolveRunMode({ hasServerConfig: true, env: { KINDERGUARD_EMBEDDED: '1' } })).toEqual({ mode: 'embedded', appUrl: EMBEDDED_APP_URL });
+  });
+
+  it('a local .env alone no longer starts the embedded server: the app uses the hosted server (AI key stays on the server)', () => {
+    expect(resolveRunMode({ hasServerConfig: true, env: {} })).toEqual({ mode: 'client', appUrl: DEFAULT_SERVER_URL });
+  });
+
+  it('KINDERGUARD_EMBEDDED=1 without a local .env stays in client mode', () => {
+    expect(resolveRunMode({ hasServerConfig: false, env: { KINDERGUARD_EMBEDDED: '1' } }).mode).toBe('client');
   });
 
   it('defaults customer installs (no .env) to the hosted server', () => {
@@ -16,8 +24,8 @@ describe('resolveRunMode', () => {
       .toEqual({ mode: 'client', appUrl: 'https://staging.example.com' });
   });
 
-  it('never puts the override ahead of a local .env', () => {
-    expect(resolveRunMode({ hasServerConfig: true, env: { KINDERGUARD_SERVER_URL: 'https://staging.example.com' } }).mode)
+  it('never puts the override ahead of an explicit embedded dev run', () => {
+    expect(resolveRunMode({ hasServerConfig: true, env: { KINDERGUARD_EMBEDDED: '1', KINDERGUARD_SERVER_URL: 'https://staging.example.com' } }).mode)
       .toBe('embedded');
   });
 });
