@@ -114,7 +114,7 @@ describe('rent summary cards as shortcuts', () => {
     expect(panel.querySelector('[data-rent-revert]')).toBeNull();
   });
 
-  it('annual-total card clears the authority filter and scrolls to the authorities', async () => {
+  it('annual-total card opens the per-year totals window', async () => {
     const filter = document.getElementById('rentAuthorityFilter');
     filter.value = 'auth1';
     filter.dispatchEvent(new Event('change', { bubbles: true }));
@@ -122,8 +122,8 @@ describe('rent summary cards as shortcuts', () => {
     expect(document.getElementById('rentAuthorityFilter').value).toBe('auth1');
     document.getElementById('rentAnnualCard').click();
     await flush();
-    expect(document.getElementById('rentAuthorityFilter').value).toBe('');
-    expect(document.getElementById('rentAuthoritiesTop').scrollIntoView).toHaveBeenCalled();
+    expect(document.querySelector('.modal')).not.toBeNull();
+    expect(document.querySelector('.modal').textContent).toContain(String(new Date().getFullYear()));
   });
 
   it('uses one labelled picker, defaults to all, and preserves private labels safely', () => {
