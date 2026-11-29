@@ -373,3 +373,9 @@ button:disabled:active{transform:none;filter:none}
 .auth-panel .forgot-spam{padding:11px 13px;border-radius:12px;background:#fff2df;color:#7a470a;font-size:13px;line-height:1.6;border:1px solid #f1d9ae}
 
 .month-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.month-nav strong{min-width:110px;text-align:center}.rent-month-group{margin:14px 0 4px}.rent-month-group h4{margin:0 0 6px;font-size:14px}.rent-unhandled{border:1px solid #f2c4c2;background:#fff6f6;border-radius:14px;padding:10px 14px}.rent-unhandled h4{color:var(--danger)}.rent-unhandled .license-row{border-bottom-color:#f6dcdb}.rent-done{opacity:.85}
+
+/* Phone push enable banner + Android shell (TWA) update banner */
+.push-banner{border-inline-start:4px solid #c8f169}
+.shell-update-banner{position:fixed;bottom:76px;inset-inline:12px;z-index:60;display:flex;align-items:center;gap:10px;justify-content:space-between;background:#10231f;color:#fff;padding:10px 14px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-weight:600}
+.shell-update-banner .text-button{color:#fff}
+@media (min-width:721px){.shell-update-banner{inset-inline:unset;inset-inline-end:20px;bottom:20px;max-width:430px}}

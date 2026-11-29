@@ -12,6 +12,7 @@ import licenseTypeRoutes from './routes/licenseTypeRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
 import rentRoutes from './routes/rentRoutes.js';
+import pushRoutes from './routes/pushRoutes.js';
 import importRoutes from './routes/importRoutes.js';
 import { errorHandler, notFound } from './middleware/errorMiddleware.js';
 import { applySecurityMiddleware } from './middleware/securityMiddleware.js';
@@ -42,6 +43,15 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', uptime: process.uptime() });
 });
 
+// Android TWA verification (Digital Asset Links). Present only after the
+// signed APK exists; without it the shell still works, just shows a URL bar.
+const assetLinksPath = path.resolve(frontendPath, '.well-known/assetlinks.json');
+app.get('/.well-known/assetlinks.json', (req, res, next) => {
+  if (!fs.existsSync(assetLinksPath)) return next();
+  res.type('application/json');
+  res.sendFile(assetLinksPath);
+});
+
 if (fs.existsSync(frontendPath)) {
   app.use(express.static(frontendPath));
 }
@@ -63,6 +73,7 @@ app.use('/api/license-types', licenseTypeRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/rent', rentRoutes);
+app.use('/api/push', pushRoutes);
 app.use('/api/import', importRoutes);
 app.use('/api/auth', authRoutes);
 // AI worker: every route runs protect + requireAiAccess (aiEnabled users only). Model calls answer 503 until

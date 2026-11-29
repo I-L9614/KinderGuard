@@ -4,6 +4,7 @@ import connectDB from './config/db.js';
 import { cleanupExpiredRefreshTokens } from './controllers/authController.js';
 import { reconcileBranchDeletions, reconcilePendingFileDeletions } from './services/licenseCleanup.js';
 import { generateDueNotifications } from './controllers/notificationController.js';
+import { dispatchDuePushes } from './services/pushDispatcher.js';
 import { scheduleAllRentPayments, generateDueRentReminders, reconcileRentPaymentGroups, reconcileAuthorityDeleteGuards, reconcileGuardedAgreementCreates } from './controllers/rentController.js';
 import { refreshLicenseStatuses } from './controllers/licenseController.js';
 import { fileURLToPath } from 'url';
@@ -20,6 +21,7 @@ const HOST = resolveBindHost();
 let serverInstance;
 let cleanupInterval;
 let maintenanceInterval;
+let pushInterval;
 const safeErrorText = (error) => String(error?.message || error || 'Unknown error')
   .replace(/mongodb(?:\+srv)?:\/\/[^\s'"`]+/gi, '[MongoDB URI redacted]');
 
@@ -57,6 +59,13 @@ export const startServer = async () => {
     runDailyMaintenance().catch((err) => console.error('License maintenance failed:', safeErrorText(err)));
   }, 60 * 60 * 1000);
 
+  // Phone push: the dispatcher applies the same alert policy as the desktop
+  // toasts (11:00 Israel for day-based alerts, exact times for task reminders)
+  // and pushes each alert once. 15 minutes keeps reminders close to their minute.
+  const runPush = () => dispatchDuePushes().catch((err) => console.error('Push dispatch failed:', safeErrorText(err)));
+  runPush();
+  pushInterval = setInterval(runPush, 15 * 60 * 1000);
+
   return serverInstance;
 };
 
@@ -65,6 +74,7 @@ export const stopServer = async () => {
   serverInstance.close();
   clearInterval(cleanupInterval);
   clearInterval(maintenanceInterval);
+  clearInterval(pushInterval);
   serverInstance = null;
 };
 

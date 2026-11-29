@@ -1,0 +1,122 @@
+import Notification from '../models/Notification.js';
+import RentReminder from '../models/RentReminder.js';
+import Task from '../models/Task.js';
+import User from '../models/User.js';
+import PushDispatch from '../models/PushDispatch.js';
+import { pushToUsers } from './pushService.js';
+import { popupWindowOpen, dueTaskAlertItems, alertToastPayload, summaryToastPayload } from '../../frontend/nativeNotify.js';
+
+// Phone push dispatcher. Mirrors the desktop toast policy (nativeNotify.js):
+// - day-based license/rent alerts fire only from 11:00 Israel time;
+// - timed task reminders fire at their exact minute;
+// - every alert is pushed once (PushDispatch dedupe), never in a burst.
+// Runs on a 15-minute interval from server.js; safe to call any time.
+
+const date = (value) => (value ? new Date(value).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' }) : '—');
+const money = (value) => `₪${Number(value || 0).toLocaleString('he-IL', { maximumFractionDigits: 2 })}`;
+const typeName = (licenseType) => licenseType?.name || 'אישור';
+const branchName = (branch) => branch?.name || 'סניף';
+const HELPERS = { typeName, branchName, date, money };
+
+const ALERTS_URL = '/?page=alerts';
+const TASKS_URL = '/?page=tasks';
+
+const alreadyDispatched = async (keys) => {
+  if (!keys.length) return new Set();
+  const rows = await PushDispatch.find({ key: { $in: keys } }).select('key');
+  return new Set(rows.map((row) => row.key));
+};
+
+const markDispatched = async (keys, kind) => {
+  for (const key of keys) {
+    await PushDispatch.updateOne({ key }, { $setOnInsert: { key, kind, sentAt: new Date() } }, { upsert: true });
+  }
+};
+
+// License/rent alerts belong to every full-access user of the account (the
+// general admin and co-managers), exactly like the notifications inbox.
+const adminAudience = async (adminId) => {
+  const users = await User.find({ role: 'Admin', $or: [{ _id: adminId }, { adminId }] }).select('_id');
+  return users.map((user) => user._id);
+};
+
+// Day-based account alerts (permits + rent). Cold start (nothing ever pushed
+// for this account) collapses into ONE summary push, like the desktop's first
+// refresh of a session, so enabling push never bursts old alerts.
+const dispatchAccountAlerts = async (now, send) => {
+  if (!popupWindowOpen(now)) return { pushed: 0 };
+  const [licenses, rents] = await Promise.all([
+    Notification.find({ status: 'Open' }).populate('branchId', 'name').populate({ path: 'licenseId', populate: { path: 'licenseTypeId', select: 'name' } }),
+    RentReminder.find({ status: 'Open', rentTrigger: { $ne: 'week_before_due' } }),
+  ]);
+  const items = [
+    ...licenses.map((item) => ({ item: { ...item.toObject(), kind: 'License' }, key: `license:${item._id}`, adminId: item.adminId })),
+    ...rents.map((item) => ({ item: { ...item.toObject(), kind: 'Rent' }, key: `rent:${item._id}`, adminId: item.adminId })),
+  ];
+  const done = await alreadyDispatched(items.map((x) => x.key));
+  const fresh = items.filter((x) => !done.has(x.key));
+  if (!fresh.length) return { pushed: 0 };
+
+  const byAdmin = new Map();
+  for (const x of fresh) {
+    const id = String(x.adminId);
+    if (!byAdmin.has(id)) byAdmin.set(id, []);
+    byAdmin.get(id).push(x);
+  }
+
+  let pushed = 0;
+  for (const [adminId, group] of byAdmin) {
+    const audience = await adminAudience(adminId);
+    if (!audience.length) continue;
+    // Several new alerts at once (typical on the first run after enabling
+    // push) collapse into one summary instead of a burst of banners.
+    let payload;
+    if (group.length === 1) {
+      const p = alertToastPayload(group[0].item, HELPERS);
+      payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: group[0].key };
+    } else {
+      const p = summaryToastPayload(group.length);
+      payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: `summary:${adminId}:${group.length}` };
+    }
+    await pushToUsers(audience, payload, send);
+    await markDispatched(group.map((x) => x.key), 'account');
+    pushed += group.length;
+  }
+  return { pushed };
+};
+
+// Task reminders are personal: each user is pushed only about tasks he
+// created, on the same deadline/reminder rules as the desktop app.
+const dispatchTaskAlerts = async (now, send) => {
+  const tasks = await Task.find({ status: { $ne: 'Done' }, dueDate: { $ne: null } });
+  if (!tasks.length) return { pushed: 0 };
+  const windowOpen = popupWindowOpen(now);
+  const byUser = new Map();
+  for (const task of tasks) {
+    const uid = String(task.createdBy);
+    if (!byUser.has(uid)) byUser.set(uid, []);
+    byUser.get(uid).push(task);
+  }
+  let pushed = 0;
+  for (const [userId, userTasks] of byUser) {
+    const items = dueTaskAlertItems(userTasks.map((t) => ({ ...t.toObject(), editable: true })), now);
+    const allowed = items.filter((item) => windowOpen || item.timed);
+    if (!allowed.length) continue;
+    const keys = allowed.map((item) => `task:${item._id}:${userId}`);
+    const done = await alreadyDispatched(keys);
+    const fresh = allowed.filter((item, i) => !done.has(keys[i]));
+    for (const item of fresh) {
+      const p = alertToastPayload(item, HELPERS);
+      await pushToUsers([userId], { title: p.title, body: p.body, url: TASKS_URL, tag: `task:${item._id}:${userId}` }, send);
+      pushed += 1;
+    }
+    await markDispatched(fresh.map((item) => `task:${item._id}:${userId}`), 'task');
+  }
+  return { pushed };
+};
+
+export const dispatchDuePushes = async ({ now = new Date(), send } = {}) => {
+  const account = await dispatchAccountAlerts(now, send);
+  const tasks = await dispatchTaskAlerts(now, send);
+  return { accountPushed: account.pushed, taskPushed: tasks.pushed };
+};

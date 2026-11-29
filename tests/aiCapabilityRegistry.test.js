@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { AI_CAPABILITIES, STATUSES, TIERS, coverageGate } from '../src/ai/capabilityRegistry.js';
 
-const MOUNTS = { authRoutes: 'auth', branchRoutes: 'branches', importRoutes: 'import', licenseRoutes: 'licenses', licenseTypeRoutes: 'license-types', notificationRoutes: 'notifications', rentRoutes: 'rent', taskRoutes: 'tasks', userRoutes: 'users' };
+const MOUNTS = { authRoutes: 'auth', branchRoutes: 'branches', importRoutes: 'import', licenseRoutes: 'licenses', licenseTypeRoutes: 'license-types', notificationRoutes: 'notifications', pushRoutes: 'push', rentRoutes: 'rent', taskRoutes: 'tasks', userRoutes: 'users' };
 const routes = () => {
   const dir = path.resolve('src/routes'); const out = [];
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {

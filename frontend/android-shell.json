@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "url": "https://github.com/I-L9614/KinderGuard/releases/latest/download/KinderGuard-Android.apk",
+  "notes": "Latest Android shell (TWA) version and its APK download link. The shell shows the live site, so this changes only when the native shell itself changes. Bump version when publishing a new APK; the running app compares its built-in version against this file."
+}

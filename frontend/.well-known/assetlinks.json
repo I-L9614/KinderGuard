@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.kinderguard.app",
+      "sha256_cert_fingerprints": ["E9:62:95:F7:08:0F:6E:EF:17:ED:C9:96:49:08:9D:85:AC:7D:B4:47:11:B6:D4:0C:9D:8F:05:AF:9A:2F:68:FB"]
+    }
+  }
+]

@@ -7,6 +7,7 @@ import { monthLimits, shiftYm, monthBounds, paymentGroup, GROUP_LABEL, GROUP_ORD
 import { parseTypePeriod, addPeriod } from './expiryAutofill.js';
 import { israelToday, israelParts, calendarDay } from './israelTime.js';
 import { SEEN_KEY, SESSION_KEY, popupWindowOpen, planNativeToasts, dueTaskAlertItems, taskDeadlineArrived, resolveAlertTarget, alertToastPayload, summaryToastPayload, testToastPayloads } from './nativeNotify.js';
+import { pushSupported, syncPushSubscription, enablePhonePush, androidShellInfo, shellUpdateAvailable, registerServiceWorker } from './pushClient.js';
 
 const app = document.getElementById('app');
 installApprovalMenus();
@@ -256,6 +257,46 @@ const runToasts = () => {
     }
   } catch { /* a toast problem must never break the app */ }
 };
+
+// ----- Phone push (Android app / installed PWA) -----
+// Silent sync after every data load: subscribes this device only when the
+// notification permission was already granted, so it never pops a dialog.
+let phonePushSynced = false;
+const syncPhonePush = async () => {
+  if (phonePushSynced || !state.user) return;
+  try {
+    const result = await syncPushSubscription(api);
+    if (result.status !== 'prompt') phonePushSynced = true;
+  } catch { /* push sync must never break the app */ }
+};
+
+// The enable banner on the alerts page: the one place the user is thinking
+// about alerts, so the permission request there has context. Hidden once the
+// decision was made (granted or denied) or when push is unavailable.
+let phonePushAvailable = false;
+const pushBannerHtml = () => {
+  if (!phonePushAvailable || !pushSupported() || Notification.permission !== 'default') return '';
+  return '<section class="panel push-banner"><div class="section-heading"><div><h3>התראות גם בטלפון</h3><p>אפשר לקבל את אותן התראות ישירות לטלפון הזה, גם כשהאתר סגור.</p></div><button class="primary small-btn" id="enablePhonePush" type="button">הפעלת התראות</button></div></section>';
+};
+const wirePushBanner = () => {
+  const button = document.getElementById('enablePhonePush');
+  if (!button) return;
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const result = await enablePhonePush(api);
+      if (result.status === 'subscribed') { phonePushSynced = true; toast('ההתראות בטלפון הופעלו', 'success'); }
+      else if (result.status === 'denied') toast('ההתראות חסומות בדפדפן. אפשר לאפשר אותן בהגדרות האתר בטלפון.', 'danger');
+      else if (result.status === 'disabled') toast('התראות לטלפון אינן מופעלות עדיין בשרת', 'danger');
+      else toast('ההתראות לא נתמכות במכשיר הזה', 'danger');
+    } catch { toast('הפעלת ההתראות נכשלה. נסו שוב.', 'danger'); }
+    render();
+  };
+};
+const detectPhonePush = async () => {
+  try { phonePushAvailable = Boolean((await api('/api/push/key'))?.enabled); } catch { phonePushAvailable = false; }
+};
+
 const loadApp = async () => {
   if (isLoading) return;
   isLoading = true;
@@ -271,6 +312,7 @@ const loadApp = async () => {
     if (state.branchId && !state.branches.some((b) => b._id === state.branchId)) state.branchId = null;
     render();
     runToasts();
+    syncPhonePush();
   } catch (error) {
     if (error.stale) return;
     if (error.mismatch) { accountChanged(); return; }
@@ -902,13 +944,14 @@ const renderReport = () => {
 
 const renderManagerAlerts = () => {
   const due = dueTaskAlerts().sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
-  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">מרכז טיפול</div><h2>התראות</h2><p>כאן מופיעות משימות שיצרתם בעצמכם והגיע מועד היעד שלהן. התראות על אישורים ושכירות מטופלות על ידי מנהל המערכת.</p></div><span class="inbox-total">${due.length} ממתינות לטיפול</span></section><section class="panel"><div class="alert-list">${due.length ? due.map((t) => `<article class="alert-card" style="display:block"><div style="width:100%"><strong>${esc(t.title)}</strong><div class="muted">מועד יעד: ${esc(date(t.dueDate))}${t.dueTime ? ` ${esc(t.dueTime)}` : ''}${t.branchId?.name ? ` · ${esc(t.branchId.name)}` : ''}</div></div></article>`).join('') : '<div class="empty-state"><strong>אין משימות שהגיע מועדן</strong><div class="muted">משימות שיצרתם יופיעו כאן כשיגיע מועד היעד שהגדרתם.</div></div>'}</div><button class="secondary" id="mgrGoTasks" type="button">למשימות שלי</button></section>`;
+  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">מרכז טיפול</div><h2>התראות</h2><p>כאן מופיעות משימות שיצרתם בעצמכם והגיע מועד היעד שלהן. התראות על אישורים ושכירות מטופלות על ידי מנהל המערכת.</p></div><span class="inbox-total">${due.length} ממתינות לטיפול</span></section>${pushBannerHtml()}<section class="panel"><div class="alert-list">${due.length ? due.map((t) => `<article class="alert-card" style="display:block"><div style="width:100%"><strong>${esc(t.title)}</strong><div class="muted">מועד יעד: ${esc(date(t.dueDate))}${t.dueTime ? ` ${esc(t.dueTime)}` : ''}${t.branchId?.name ? ` · ${esc(t.branchId.name)}` : ''}</div></div></article>`).join('') : '<div class="empty-state"><strong>אין משימות שהגיע מועדן</strong><div class="muted">משימות שיצרתם יופיעו כאן כשיגיע מועד היעד שהגדרתם.</div></div>'}</div><button class="secondary" id="mgrGoTasks" type="button">למשימות שלי</button></section>`;
   document.getElementById('mgrGoTasks').onclick = () => { state.page = 'tasks'; render(); };
+  wirePushBanner();
 };
 const renderAlerts = () => {
   if (state.user?.role === 'Manager') return renderManagerAlerts();
   const open = state.alerts.filter((a) => ['Open', 'In_Progress'].includes(a.status)); const done = state.alerts.filter((a) => ['Resolved', 'Dismissed'].includes(a.status));
-  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">מרכז טיפול</div><h2>התראות</h2><p>תזכורות חידוש אישורים וסיום סדרות תשלום נשמרות כאן עד לסגירת הטיפול.</p></div><span class="inbox-total">${open.length} ממתינות לטיפול</span></section><section class="panel"><div class="section-heading"><div><h3>ממתינות לטיפול</h3><p>אישורים וסדרות צ'קים: 30 יום, 7 ימים וביום הפקיעה</p></div></div>${open.length ? `<div class="alert-list">${open.map((item) => alertCard(item)).join('')}</div>` : `<div class="empty-state small"><span>✓</span><h3>אין התראות פתוחות</h3><p>כל ההתראות טופלו. נעדכן אתכם כשיגיע מועד חידוש.</p></div>`}</section><section class="panel"><details><summary>התראות שטופלו (${done.length})</summary><div class="alert-list archived">${done.map((item) => alertCard(item, true)).join('') || '<p class="muted">אין עדיין התראות שטופלו.</p>'}</div></details></section>`;
+  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">מרכז טיפול</div><h2>התראות</h2><p>תזכורות חידוש אישורים וסיום סדרות תשלום נשמרות כאן עד לסגירת הטיפול.</p></div><span class="inbox-total">${open.length} ממתינות לטיפול</span></section>${pushBannerHtml()}<section class="panel"><div class="section-heading"><div><h3>ממתינות לטיפול</h3><p>אישורים וסדרות צ'קים: 30 יום, 7 ימים וביום הפקיעה</p></div></div>${open.length ? `<div class="alert-list">${open.map((item) => alertCard(item)).join('')}</div>` : `<div class="empty-state small"><span>✓</span><h3>אין התראות פתוחות</h3><p>כל ההתראות טופלו. נעדכן אתכם כשיגיע מועד חידוש.</p></div>`}</section><section class="panel"><details><summary>התראות שטופלו (${done.length})</summary><div class="alert-list archived">${done.map((item) => alertCard(item, true)).join('') || '<p class="muted">אין עדיין התראות שטופלו.</p>'}</div></details></section>`;
   collapseList(app.querySelector('.alert-list:not(.archived)'), { itemSelector: '.alert-card', limit: LIST_LIMITS.card, key: 'alerts-open' });
   collapseList(app.querySelector('.alert-list.archived'), { itemSelector: '.alert-card', limit: LIST_LIMITS.card, key: 'alerts-done' });
   app.querySelectorAll('[data-alert-action]').forEach((button) => button.onclick = async () => { try { await api(`/api/notifications/${button.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ status: button.dataset.alertAction }) }); await loadApp(); } catch (error) { toast(error.message, 'danger'); } });
@@ -918,6 +961,7 @@ const renderAlerts = () => {
   });
   app.querySelectorAll('[data-alert-branch]').forEach((button) => button.onclick = () => { state.branchId = button.dataset.alertBranch; state.page = 'branches'; render(); });
   app.querySelectorAll('[data-alert-rent]').forEach((button) => button.onclick = () => { state.page = 'rent'; render(); });
+  wirePushBanner();
 };
 const SERIES_TRIGGERS = ['month_before_series_end', 'week_before_series_end', 'series_end_day'];
 const alertActionsHtml = (item) => `<div class="alert-actions"><button class="secondary small-btn" data-id="${item._id}" data-alert-action="In_Progress">${item.status === 'In_Progress' ? 'בטיפול ✓' : 'התחל טיפול'}</button><button class="secondary small-btn" data-alert-task="${item._id}" title="פתיחת משימה לטיפול בהתראה">＋ משימה</button><button class="primary small-btn" data-id="${item._id}" data-alert-action="Resolved">סימון כטופל</button></div>`;
@@ -1490,9 +1534,13 @@ const runNotificationSelfTest = () => {
 const renderSettings = async () => {
   let users;
   try { users = await api('/api/users'); } catch (error) { if (error.stale) return; app.innerHTML = `<section class="panel"><h3>לא ניתן לטעון את ההגדרות</h3><p>${esc(error.message)}</p><button class="secondary" id="retrySettings">ניסיון חוזר</button>${retryNote()}</section>`; document.getElementById('retrySettings').onclick = markRetry(renderSettings); return; }
-  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">ניהול החשבון</div><h2>הגדרות וצוות</h2><p>הגדירו את האישורים הנדרשים והחליטו למי יש גישה לכל סניף.</p></div></section><section class="settings-grid"><section class="panel"><div class="section-heading"><div><h3>סוגי אישורים</h3><p>לכל הסניפים או לסניף מסוים</p></div><button class="primary small-btn" id="newType">＋ סוג אישור</button></div><div class="settings-types" id="typeList">${state.types.map((type, i) => `<div class="settings-type"${i >= 7 ? ' data-extra-type hidden' : ''}><span>${esc(type.name)}<small>${type.branchId ? `רק ${esc(branchName(type.branchId))}` : 'כל הסניפים'}</small></span><button class="text-button danger-text" data-remove-type="${type._id}">הסרה</button></div>`).join('') || '<p class="muted">עדיין לא הוגדרו סוגי אישורים.</p>'}</div>${state.types.length > 7 ? `<button class="secondary small-btn full" id="toggleTypes">${collapseLabel(state.types.length - 7, false)}</button>` : ''}</section><section class="panel"><div class="section-heading"><div><h3>משתמשים</h3><p>משתמשים יכולים לטפל באישורים בסניפים שהוקצו להם</p></div><button class="primary small-btn" id="newUser">＋ הוספת משתמש</button></div><div class="settings-types" id="userList">${users.map((u) => `<div class="settings-type"><span>${esc(u.name)}<small>${esc(u.email)} · ${u.role === 'Admin' ? 'גישה מלאה לכל הסניפים' : (u.accessibleBranches || []).map((b) => esc(b.name)).join(', ') || 'ללא סניפים'}</small></span><b class="role-label">${u.role === 'Admin' ? 'מנהל שותף' : 'משתמש'}${u.aiEnabled ? ' · AI' : ''}</b></div>`).join('') || '<p class="muted">אין עדיין משתמשים נוספים.</p>'}</div></section><section class="panel"><div class="section-heading"><div><h3>בדיקת התראות</h3><p>שליחת שלוש התראות בדיקה של Windows (אישור, שכירות וסיכום). ההתראות מסומנות כבדיקה ולא יוצרות שום נתון אמיתי. הן יקפצו 10 שניות אחרי הלחיצה, כך שאפשר לסגור את החלון ב־X ולבדוק שהן מגיעות גם כשהתוכנה מוסתרת. לחיצה על התראה מחזירה לתוכנה ופותחת את המסך המתאים.</p></div><button class="primary small-btn" id="testToasts">שליחת התראות בדיקה</button></div></section></section>`;
+  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">ניהול החשבון</div><h2>הגדרות וצוות</h2><p>הגדירו את האישורים הנדרשים והחליטו למי יש גישה לכל סניף.</p></div></section><section class="settings-grid"><section class="panel"><div class="section-heading"><div><h3>סוגי אישורים</h3><p>לכל הסניפים או לסניף מסוים</p></div><button class="primary small-btn" id="newType">＋ סוג אישור</button></div><div class="settings-types" id="typeList">${state.types.map((type, i) => `<div class="settings-type"${i >= 7 ? ' data-extra-type hidden' : ''}><span>${esc(type.name)}<small>${type.branchId ? `רק ${esc(branchName(type.branchId))}` : 'כל הסניפים'}</small></span><button class="text-button danger-text" data-remove-type="${type._id}">הסרה</button></div>`).join('') || '<p class="muted">עדיין לא הוגדרו סוגי אישורים.</p>'}</div>${state.types.length > 7 ? `<button class="secondary small-btn full" id="toggleTypes">${collapseLabel(state.types.length - 7, false)}</button>` : ''}</section><section class="panel"><div class="section-heading"><div><h3>משתמשים</h3><p>משתמשים יכולים לטפל באישורים בסניפים שהוקצו להם</p></div><button class="primary small-btn" id="newUser">＋ הוספת משתמש</button></div><div class="settings-types" id="userList">${users.map((u) => `<div class="settings-type"><span>${esc(u.name)}<small>${esc(u.email)} · ${u.role === 'Admin' ? 'גישה מלאה לכל הסניפים' : (u.accessibleBranches || []).map((b) => esc(b.name)).join(', ') || 'ללא סניפים'}</small></span><b class="role-label">${u.role === 'Admin' ? 'מנהל שותף' : 'משתמש'}${u.aiEnabled ? ' · AI' : ''}</b></div>`).join('') || '<p class="muted">אין עדיין משתמשים נוספים.</p>'}</div></section><section class="panel"><div class="section-heading"><div><h3>בדיקת התראות</h3><p>שליחת שלוש התראות בדיקה של Windows (אישור, שכירות וסיכום). ההתראות מסומנות כבדיקה ולא יוצרות שום נתון אמיתי. הן יקפצו 10 שניות אחרי הלחיצה, כך שאפשר לסגור את החלון ב־X ולבדוק שהן מגיעות גם כשהתוכנה מוסתרת. לחיצה על התראה מחזירה לתוכנה ופותחת את המסך המתאים.</p></div><button class="primary small-btn" id="testToasts">שליחת התראות בדיקה</button></div></section><section class="panel"><div class="section-heading"><div><h3>התראות לטלפון</h3><p>שליחת התראת בדיקה אחת לטלפון שממנו נכנסתם עכשיו (מסומנת כבדיקה, לא נתון אמיתי). דורש קודם הפעלת התראות בטלפון דרך הבאנר במסך ההתראות.</p></div><button class="primary small-btn" id="testPhonePush">שליחת התראת בדיקה לטלפון</button></div></section></section>`;
   collapseList(document.getElementById('userList'), { itemSelector: '.settings-type', limit: LIST_LIMITS.row, key: 'users' });
   document.getElementById('testToasts').onclick = runNotificationSelfTest;
+  document.getElementById('testPhonePush').onclick = async () => {
+    try { const r = await api('/api/push/test', { method: 'POST' }); toast(r.sent ? 'התראת הבדיקה נשלחה לטלפון' : 'השליחה התקבלה אבל לא נמסרה - נסו שוב', r.sent ? 'success' : 'danger'); }
+    catch (error) { toast(error.message, 'danger'); }
+  };
   document.getElementById('newType').onclick = () => licenseTypeForm();
   document.getElementById('toggleTypes')?.addEventListener('click', (e) => { const rows = app.querySelectorAll('[data-extra-type]'); const open = rows[0]?.hidden; rows.forEach((r) => { r.hidden = !open; }); e.currentTarget.textContent = collapseLabel(state.types.length - 7, !!open); });
   document.getElementById('newUser').onclick = createUserForm;
@@ -1640,6 +1688,31 @@ window.addEventListener('online', async () => {
   if (!fresh || gen !== sessionGen || !state.user || !btn.isConnected) return;
   btn.click();
 });
+// Android shell (TWA) update banner: the shell always shows the live site, so
+// only the rare native-shell change needs a new APK. The shell carries its
+// version in its start URL; the site serves android-shell.json with the latest.
+const showShellUpdate = (url) => {
+  if (document.getElementById('shellUpdateBanner')) return;
+  const banner = document.createElement('div');
+  banner.id = 'shellUpdateBanner';
+  banner.className = 'shell-update-banner';
+  banner.innerHTML = `<span>יש גרסה חדשה לאפליקציה</span><a class="primary small-btn" href="${esc(url)}" target="_blank" rel="noopener">להורדה והתקנה</a><button class="text-button" id="dismissShellUpdate" aria-label="סגירה">✕</button>`;
+  document.body.appendChild(banner);
+  banner.querySelector('#dismissShellUpdate').onclick = () => banner.remove();
+};
+
+// Phone push + Android shell wiring (web/TWA only; the desktop app updates itself).
+registerServiceWorker();
+detectPhonePush();
+// Deep links from phone notifications: a notification tap opens the right page.
+const startPage = new URLSearchParams(location.search).get('page');
+if (['branches', 'alerts', 'tasks', 'rent', 'report', 'settings', 'ai'].includes(startPage)) state.page = startPage;
+const androidShell = androidShellInfo(location.search);
+if (androidShell) {
+  fetch('android-shell.json').then((r) => (r.ok ? r.json() : null)).then((latest) => {
+    if (latest && shellUpdateAvailable(androidShell.version, Number(latest.version)) && latest.url) showShellUpdate(latest.url);
+  }).catch(() => {});
+}
 const resetLinkMatch = location.hash.match(/^#reset=([0-9a-f]{64})$/);
 if (resetLinkMatch) {
   renderReset(resetLinkMatch[1]);
