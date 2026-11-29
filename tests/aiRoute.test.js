@@ -62,3 +62,10 @@ describe('automatic routing of assistant requests', () => {
     expect(['unclear', 'chat']).toContain(r.kind);
   });
 });
+
+describe('read verbs for producing a report (0.3.27)', () => {
+  it('routes "תוציא/תפיק/הפק ... דוח/רשימה" to the reports flow', async () => {
+    const { routeAiPrompt } = await import('../frontend/aiRoute.js');
+    for (const t of ['תוציא לי סניפים שחסר להם אישור 5 שנתי', 'תפיק דוח סניפים שחסר להם אישור 5 שנתי', 'הפק רשימת סניפים בלי אישור 5 שנתי']) expect(routeAiPrompt(t, { admin: true })).toEqual({ kind: 'mode', mode: 'reports' });
+  });
+});

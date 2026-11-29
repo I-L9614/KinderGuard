@@ -205,6 +205,31 @@ describe('POST /api/ai/reports/ask', () => {
     expect((await ask1('licenses_all', m.t)).rows.map((r) => r.branch)).toEqual(['ב2']); expect((await ask1('licenses_all', m.t)).rows.some((r) => r.fileLicenseId)).toBe(false); expect((await ask1('licenses_history', m.t)).count).toBe(0);
   });
 
+  it('licenses_missing: branches with no current license of the named type (or only an expired one); type required; manager scoped; export route', async () => {
+    const L = (await import('../src/models/License.js')).default; const LT = (await import('../src/models/LicenseType.js')).default; const B = (await import('../src/models/Branch.js')).default;
+    const { u, t } = await mk({ aiEnabled: true }); const o = await mk({ aiEnabled: true });
+    const b1 = await B.create({ adminId: u._id, name: 'מ1' }); const b2 = await B.create({ adminId: u._id, name: 'מ2' }); const b3 = await B.create({ adminId: u._id, name: 'מ3' }); const bo = await B.create({ adminId: o.u._id, name: 'FOREIGN88' });
+    const office = await B.create({ adminId: u._id, name: 'משרד מ', kind: 'property' });
+    const five = await LT.create({ adminId: u._id, name: 'אישור 5 שנתי' }); const other = await LT.create({ adminId: u._id, name: 'כבאות מ' });
+    const mkL = (branchId, typeId, over) => L.create({ branchId, licenseTypeId: typeId, issueDate: new Date('2026-01-01'), expiryDate: new Date('2030-01-01'), createdBy: u._id, ...over });
+    await mkL(b1._id, five._id, {}); await mkL(b2._id, five._id, { expiryDate: new Date('2020-01-01'), status: 'Expired' }); await mkL(b3._id, other._id, {}); await mkL(b3._id, five._id, { lifecycle: 'Replaced' });
+    const go = async (choice, prompt, tok = t, code = 200) => { ask.mockResolvedValueOnce({ text: JSON.stringify(choice), costUsd: 0 }); return (await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${tok}`).send({ prompt }).expect(code)).body; };
+    const r = await go({ report: 'licenses_missing', type: 'אישור 5 שנתי' }, 'דוח סניפים שחסר להם אישור 5 שנתי');
+    expect(r.rows.map((x) => `${x.branch}:${x.status}`)).toEqual(['מ3:חסר - לא קיים', 'מ2:פג תוקף']);
+    expect(r.total).toBe(2); expect(JSON.stringify(r)).not.toContain('FOREIGN88'); expect(JSON.stringify(r)).not.toContain('משרד מ'); expect(r.exportParams).toEqual({ report: 'licenses_missing', type: 'אישור 5 שנתי' });
+    // type is required and must be written in the request
+    expect((await go({ report: 'licenses_missing' }, 'דוח סניפים שחסר להם אישור')).message).toContain('סוג האישור');
+    expect((await go({ report: 'licenses_missing', type: 'אישור 5 שנתי' }, 'דוח סניפים שחסר להם משהו')).report).toBe(null);
+    // a type tied to one branch applies to that branch only
+    const only = await LT.create({ adminId: u._id, name: 'סניפי בלבד', branchId: b1._id });
+    expect((await go({ report: 'licenses_missing', type: 'סניפי בלבד' }, 'חסר סניפי בלבד')).rows.map((x) => x.branch)).toEqual(['מ1']);
+    // a manager only sees assigned branches
+    const m = await mk({ aiEnabled: true, role: 'Manager', adminId: u._id, accessibleBranches: [b2._id] });
+    expect((await go({ report: 'licenses_missing', type: 'אישור 5 שנתי' }, 'חסר אישור 5 שנתי', m.t)).rows.map((x) => x.branch)).toEqual(['מ2']);
+    const ex = (await request(app).post('/api/ai/reports/export-licenses').set('Authorization', `Bearer ${t}`).send({ report: 'licenses_missing', type: 'אישור 5 שנתי' }).expect(200)).body;
+    expect(ex.count).toBe(2); expect(ex.capped).toBe(false);
+  });
+
   it('licenses_chain: follows replacedBy from the current license, labels unlinked rows apart, needs one branch and one type in the request, own account only', async () => {
     const L = (await import('../src/models/License.js')).default; const LT = (await import('../src/models/LicenseType.js')).default; const B = (await import('../src/models/Branch.js')).default;
     const { u, t } = await mk({ aiEnabled: true }); const o = await mk({ aiEnabled: true });

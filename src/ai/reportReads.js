@@ -30,6 +30,7 @@ export const REPORTS = {
   licenses_history: { title: 'היסטוריית אישורים שהוחלפו', adminOnly: false },
   licenses_chain: { title: 'שרשרת האישורים של סוג אישור בסניף (הנוכחי והקודמים לפי הקישור ביניהם)', adminOnly: false },
   licenses_no_file: { title: 'אישורים ללא קובץ מצורף', adminOnly: false },
+  licenses_missing: { title: 'סניפים שחסר להם אישור מסוג מסוים (או שפג תוקפו)', adminOnly: false },
   tasks_overdue: { title: 'משימות באיחור שפתחתם', adminOnly: false },
   branches_overview: { title: 'הסניפים שלכם', adminOnly: false },
   my_profile: { title: 'הפרטים של המשתמש שלכם', adminOnly: false },
@@ -44,7 +45,7 @@ export const REPORTS = {
   rent_active_totals: { title: 'סכומי שכירות של הסכמים פעילים לפי גוף תשלום', adminOnly: true },
   rent_paid_summary: { title: 'סיכום תשלומי שכירות של השנה (לפי מועד תשלום)', adminOnly: true },
 };
-const SYSTEM = `אתה בוחר דוח קריאה בלבד במערכת KinderGuard. החזר JSON בלבד: {"report": אחד מ-${Object.keys(REPORTS).join(', ')}, "days": מספר ימים 1-365 (רק ל-licenses_expiring, ברירת מחדל 60), "branch": "שם סניף כפי שנכתב בבקשה" (אופציונלי, רק לדוחות licenses_*), "type": "שם סוג אישור כפי שנכתב בבקשה" (אופציונלי, רק לדוחות licenses_*), "name": "טקסט שמופיע בשם הסניף, כפי שנכתב בבקשה, כשמבקשים כמה סניפים בשם דומה" (אופציונלי, רק לדוחות licenses_*), בדוח rent_agreements אפשר: "authority": "שם גוף משלם כפי שנכתב", "branch": "שם סניף כפי שנכתב", "direction": "incoming|outgoing" (כל אחד רק אם המשתמש ביקש במפורש). ובדוח team_overview אפשר: "role": "Admin|Manager", "ai": true|false, "branch": "שם סניף כפי שנכתב", "name": "חלק משם כפי שנכתב" (כל אחד רק אם המשתמש ביקש במפורש). ובדוח branches_overview אפשר גם: "status": "Active|Pending_License|Suspended", "noPayer": true (סניפים בלי גוף משלם), "payer": "שם גוף משלם כפי שנכתב", "name": "חלק משם סניף כפי שנכתב" (כל אחד רק אם המשתמש ביקש במפורש)}. רשימת אישורים שהוחלפו לסוג מסוים בסניף מסוים: licenses_history עם branch ו-type. שרשרת מלאה של אישור מסוים (הנוכחי וכל הקודמים לפי הקישור ביניהם) לסוג בסניף: licenses_chain עם branch ו-type שניהם כפי שנכתבו. תשלומי שכירות בודדים של סניף: rent_payments עם branch (חובה, כפי שנכתב), ואפשר authority ו-pstatus (Pending|Handed|Cleared|Cancelled) רק אם נכתבו במפורש. אם הבקשה לא מתאימה לאף דוח החזר {"report": null}. אין לך גישה לנתונים.`;
+const SYSTEM = `אתה בוחר דוח קריאה בלבד במערכת KinderGuard. החזר JSON בלבד: {"report": אחד מ-${Object.keys(REPORTS).join(', ')}, "days": מספר ימים 1-365 (רק ל-licenses_expiring, ברירת מחדל 60), "branch": "שם סניף כפי שנכתב בבקשה" (אופציונלי, רק לדוחות licenses_*), "type": "שם סוג אישור כפי שנכתב בבקשה" (אופציונלי, רק לדוחות licenses_*), "name": "טקסט שמופיע בשם הסניף, כפי שנכתב בבקשה, כשמבקשים כמה סניפים בשם דומה" (אופציונלי, רק לדוחות licenses_*), בדוח rent_agreements אפשר: "authority": "שם גוף משלם כפי שנכתב", "branch": "שם סניף כפי שנכתב", "direction": "incoming|outgoing" (כל אחד רק אם המשתמש ביקש במפורש). ובדוח team_overview אפשר: "role": "Admin|Manager", "ai": true|false, "branch": "שם סניף כפי שנכתב", "name": "חלק משם כפי שנכתב" (כל אחד רק אם המשתמש ביקש במפורש). ובדוח branches_overview אפשר גם: "status": "Active|Pending_License|Suspended", "noPayer": true (סניפים בלי גוף משלם), "payer": "שם גוף משלם כפי שנכתב", "name": "חלק משם סניף כפי שנכתב" (כל אחד רק אם המשתמש ביקש במפורש)}. רשימת אישורים שהוחלפו לסוג מסוים בסניף מסוים: licenses_history עם branch ו-type. רשימת סניפים שחסר להם אישור מסוג מסוים (שאין להם אותו בכלל, או שפג תוקפו): licenses_missing עם type כפי שנכתב (חובה). שרשרת מלאה של אישור מסוים (הנוכחי וכל הקודמים לפי הקישור ביניהם) לסוג בסניף: licenses_chain עם branch ו-type שניהם כפי שנכתבו. תשלומי שכירות בודדים של סניף: rent_payments עם branch (חובה, כפי שנכתב), ואפשר authority ו-pstatus (Pending|Handed|Cleared|Cancelled) רק אם נכתבו במפורש. אם הבקשה לא מתאימה לאף דוח החזר {"report": null}. אין לך גישה לנתונים.`;
 const USAGE_NOTE = 'תצוגה משוערת בלבד: נספרות רק פניות שעברו דרך נתיבי העוזר בשרת (כולל קריאת מסמכי אישור), לא חיוב ולא מגבלה, ייתכנו רישומים חסרים. המגבלה היחידה שנאכפת היא התקציב הכללי של המערכת.';
 const AUDIT_LABELS = { upload_agreement_document: 'העלאת מסמך להסכם', create_license: 'יצירת אישור מקובץ', license_fill_save: 'שמירת אישור שמולא בעזרת העוזר', create_task: 'יצירת משימה', update_task: 'עדכון משימה', close_task: 'סגירת משימה', delete_task: 'מחיקת משימה', create_branch: 'יצירת סניף', update_branch: 'עדכון סניף', delete_branch: 'מחיקת סניף', create_user: 'יצירת משתמש', rent_mark_handed: 'סימון תשלום כנמסר', rent_mark_cleared: 'סימון תשלום כנפרע', rent_edit_payment: 'עריכת תשלום', rent_revert_payment: 'החזרת סטטוס תשלום', create_agreement: 'יצירת הסכם', update_agreement: 'עדכון הסכם', close_agreement: 'סגירת הסכם', delete_agreement_document: 'מחיקת מסמך הסכם', create_authority: 'יצירת רשות', delete_authority: 'מחיקת רשות', create_license_type: 'יצירת סוג אישור', deactivate_license_type: 'השבתת סוג אישור', archive_license: 'העברת אישור לארכיון', delete_license_file: 'מחיקת קובץ אישור', create_payment_group: 'יצירת קבוצת תשלומים', group_mark_handed: 'סימון קבוצה כנמסרה', group_mark_cleared: 'סימון קבוצה כנפרעה', cancel_payment_group: 'ביטול קבוצת תשלומים', revert_payment_group: 'החזרת סטטוס קבוצה', set_notification_status: 'שינוי סטטוס התראה' };
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
@@ -256,6 +257,26 @@ export const runReport = async (user, { report, days, branch: branchText, type: 
     if (chain.ambiguous) out.push({ position: 'השרשרת מתפצלת: יותר מאישור קודם אחד מצביע על אותו אישור, ולכן לא נמשכה הלאה', issued: '', expiryDate: '', file: '' });
     return out;
   }
+  if (report === 'licenses_missing') {
+    // Same rule as the Reports page, by license type: the branches the type applies to (a type tied to one branch applies to that
+    // branch only; otherwise every daycare in scope) with no current license of it ("חסר - לא קיים") or only an expired one
+    // ("פג תוקף"; expired counts as needing action, never as present). Scope = the caller's own visible branches (ids).
+    if (!typeText) throw ambiguous('כדי להציג סניפים שחסר להם אישור כתבו את סוג האישור (למשל: אישור 5 שנתי).');
+    const types = resolveNamed(await LicenseType.find({ adminId }).select('name branchId').lean(), typeText, 'סוג אישור');
+    if (types.length !== 1) throw ambiguous('כתבו את שם סוג האישור המדויק.');
+    const ty = types[0]; const inScope = ty.branchId ? ids.filter((i) => String(i) === String(ty.branchId)) : ids;
+    const lic = await License.find({ branchId: { $in: inScope }, licenseTypeId: ty._id, lifecycle: 'Active' }).select('branchId expiryDate status').lean();
+    const has = new Map(lic.map((l) => [String(l.branchId), l]));
+    const out = [];
+    for (const bid of inScope) {
+      const l = has.get(String(bid));
+      if (!l) out.push({ branch: nameOf.get(String(bid)) || '', type: ty.name, status: 'חסר - לא קיים' });
+      else if (l.status === 'Expired' || new Date(l.expiryDate) < now) out.push({ branch: nameOf.get(String(bid)) || '', type: ty.name, status: 'פג תוקף', expiryDate: 'עד ' + day(l.expiryDate).replace(/-/g, '\u2011') });
+    }
+    out.sort((a, b) => (a.status === b.status ? a.branch.localeCompare(b.branch, 'he') : (a.status === 'חסר - לא קיים' ? -1 : 1)));
+    meta.total = out.length; meta.applicable = inScope.length;
+    return out.slice(0, meta.limit || 100);
+  }
   if (report === 'licenses_all' || report === 'licenses_history' || report === 'licenses_no_file') {
     // Same branch scope as the other license reports (a Manager sees only assigned branches). Replaced rows are history.
     const q = report === 'licenses_history' ? { branchId: { $in: ids }, lifecycle: 'Replaced', ...typeFilter } : { branchId: { $in: ids }, lifecycle: 'Active', ...typeFilter, ...(report === 'licenses_no_file' ? { $or: [{ fileUrl: '' }, { fileUrl: null }, { fileUrl: { $exists: false } }] } : {}) };
@@ -272,7 +293,7 @@ export const runReport = async (user, { report, days, branch: branchText, type: 
 };
 
 const EXPORT_CAP = 500;
-const LICENSE_LISTS = ['licenses_all', 'licenses_history', 'licenses_no_file', 'licenses_expiring', 'licenses_expired'];
+const LICENSE_LISTS = ['licenses_missing', 'licenses_all', 'licenses_history', 'licenses_no_file', 'licenses_expiring', 'licenses_expired'];
 export const createReportReadsRouter = ({ client }) => {
   const router = express.Router();
   // Server-side export of the whole filtered team list (Admin only, no model call, no emails). Capped and the cap is stated.
