@@ -17,6 +17,8 @@ describe('parseReportChoice', () => {
     expect(parseReportChoice('nope', admin)).toBeNull();
     expect(parseReportChoice('{"report":"rent_overdue"}', mgr)).toBeNull();
     expect(parseReportChoice('{"report":"rent_overdue"}', admin)).toMatchObject({ report: 'rent_overdue' });
+    expect(parseReportChoice('{"report":"rent_totals","yearOffset":-1}', admin)).toMatchObject({ report: 'rent_totals', yearOffset: -1 });
+    expect(parseReportChoice('{"report":"rent_totals","yearOffset":2.5}', admin)).toMatchObject({ report: 'rent_totals', yearOffset: 0 });
   });
 });
 
@@ -268,6 +270,51 @@ describe('POST /api/ai/reports/ask', () => {
     expect((await go({ report: 'rent_month', monthOffset: 30 })).message).toContain('קדימה');
     expect((await go({ report: 'rent_month' })).report).toBe('rent_month');
     const m = await mk({ aiEnabled: true, role: 'Manager', adminId: u._id }); expect((await go({ report: 'rent_month' }, m.t)).report).toBe(null);
+  });
+
+  it('rent amounts are shown in whole shekels (half-up), with a combined total and a per-branch breakdown that always adds up', async () => {
+    const RP = (await import('../src/models/RentPayment.js')).default; const { israelToday } = await import('../src/utils/israelTime.js');
+    const { ymOf } = await import('../src/utils/rentMonth.js');
+    const { u, t } = await mk({ aiEnabled: true });
+    const oid = new mongoose.Types.ObjectId(); const cur = ymOf(israelToday());
+    const at = (ym, d) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+    const mkRow = (branch, d, amount, status = 'Pending') => RP.create({ adminId: u._id, agreementId: new mongoose.Types.ObjectId(), branchId: new mongoose.Types.ObjectId(), authorityId: oid, branchName: branch, authorityName: 'עירייה', dueDate: at(cur, d), amount, method: 'transfer', status });
+    await mkRow('גן א', 3, 74336.45999999); await mkRow('גן א', 4, 100.49); await mkRow('גן ב', 5, 100.5); await mkRow('גן ב', 6, 200.4, 'Cleared');
+    const go = async (choice) => { ask.mockResolvedValueOnce({ text: JSON.stringify(choice), costUsd: 0 }); return (await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'כמה יורד החודש?' }).expect(200)).body; };
+    const r = await go({ report: 'rent_month', monthOffset: 0 });
+    expect(r.rows.map((x) => x.amount)).toEqual([74336, 100, 101, 200]); // below half down, half and above up, no float artifacts
+    expect(r.summary.total).toBe(74737);
+    expect(r.summary.groups).toEqual([{ name: 'גן א', count: 2, total: 74436 }, { name: 'גן ב', count: 2, total: 301 }]);
+    expect(r.summary.groups.reduce((sum, g) => sum + g.total, 0)).toBe(r.summary.total);
+    expect(JSON.stringify(r)).not.toMatch(/\d\.\d/);
+    // Year scope: one row per branch plus the same combined total
+    const y = await go({ report: 'rent_totals', yearOffset: 0 });
+    expect(y.note).toContain('שנת'); expect(y.rows.map((x) => `${x.branch}:${x.amount}`)).toEqual(['גן א:74436', 'גן ב:301']);
+    expect(y.summary.total).toBe(74737);
+    const m = await mk({ aiEnabled: true, role: 'Manager', adminId: u._id });
+    ask.mockResolvedValueOnce({ text: '{"report":"rent_totals"}', costUsd: 0 });
+    expect((await (await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${m.t}`).send({ prompt: 'סכומים שנתיים' }).expect(200)).body).report).toBe(null);
+  });
+
+  it('the picker sees the conversation: follow-ups resolve against it, and a filter the user wrote earlier is traced', async () => {
+    const { u, t } = await mk({ aiEnabled: true });
+    const hist = [{ role: 'user', text: 'מה הסכום הכולל לחודש דצמבר של כל המעונות יחד?' }, { role: 'assistant', text: 'סה״כ: ₪495,628' }];
+    ask.mockClear(); ask.mockResolvedValueOnce({ text: '{"report":"rent_month","monthOffset":1}', costUsd: 0 });
+    await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${t}`).send({ prompt: 'עכשיו תוציא את הדוח עם הסכום הזה והפירוט לפי מעון', history: hist }).expect(200);
+    const sent = ask.mock.calls[0][0].prompt;
+    expect(sent).toContain('השיחה עד כה'); expect(sent).toContain('דצמבר'); expect(sent).toContain('ההודעה הנוכחית של המשתמש');
+  });
+
+  it('a filter written by the user EARLIER in the conversation is applied, but one only the ASSISTANT mentioned is refused', async () => {
+    const L = (await import('../src/models/License.js')).default; const LT = (await import('../src/models/LicenseType.js')).default; const B = (await import('../src/models/Branch.js')).default;
+    const { u, t } = await mk({ aiEnabled: true });
+    const b = await B.create({ adminId: u._id, name: 'גן הזהב' }); const ty = await LT.create({ adminId: u._id, name: 'רישיון עסק' });
+    await L.create({ branchId: b._id, licenseTypeId: ty._id, issueDate: new Date('2026-01-01'), expiryDate: new Date('2030-01-01'), createdBy: u._id });
+    const post = async (body) => { ask.mockResolvedValueOnce({ text: '{"report":"licenses_all","branch":"גן הזהב"}', costUsd: 0 }); return (await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${t}`).send(body).expect(200)).body; };
+    const fromHistory = await post({ prompt: 'מה איתם?', history: [{ role: 'user', text: 'תראה לי את האישורים של גן הזהב' }] });
+    expect(fromHistory.report).toBe('licenses_all'); expect(fromHistory.rows).toHaveLength(1);
+    const assistantOnly = await post({ prompt: 'מה איתם?', history: [{ role: 'assistant', text: 'אולי התכוונת לגן הזהב?' }] });
+    expect(assistantOnly.report).toBe(null); expect(assistantOnly.message).toContain('לא הופיע במפורש');
   });
 
   it('any unclear branch name asks which one (also a near miss), the answer continues the same report, all-of-them only where a list works', async () => {

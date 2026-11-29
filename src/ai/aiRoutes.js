@@ -26,6 +26,7 @@ import { createDocumentActionsRouter } from './documentActions.js';
 import { createReportReadsRouter } from './reportReads.js';
 import AiProposal from '../models/AiProposal.js';
 import { attributionMiddleware, withUserAttribution } from './aiUserUsage.js';
+import { withHistory } from './withHistory.js';
 
 const MODE_HELP = { tasks: 'משימות (פתיחה, עדכון, סגירה, מחיקה)', reports: 'קריאת נתונים: אישורים ופקיעות, משימות, סניפים, התראות, שכירות, צוות, סיכומים', rent: 'סימון תשלומי שכירות (נמסר/נפרע)', agreements: 'הסכמי שכירות (סכום, תדירות, יצירה, סגירה)', branches: 'סניפים (פתיחה, עדכון פרטים, מחיקה)', groups: 'תשלום מרוכז', notifications: 'מצב טיפול בהתראות', licenses: 'אישורים (סוגים, ארכיון, מחיקת קובץ)', authorities: 'גופי תשלום (רשויות)', team: 'משתמשים והרשאות' };
 const SYSTEM = `אתה העוזר של מערכת KinderGuard לניהול מעונות יום. אתה מנהל שיחה אחת רצופה עם המשתמש, כמו עוזר אישי חכם: זוכר כל מה שנאמר, מבין הפניות כמו "זה", "אותו סניף", "ומה לגבי השני", ועונה בטבעיות בעברית, בקצרה ובטון חם.
@@ -38,7 +39,7 @@ const SYSTEM = `אתה העוזר של מערכת KinderGuard לניהול מע�
 const ROUTE_SYSTEM = 'סווג בקשה בעברית בתוך מערכת KinderGuard לאחד מהאזורים שברשימה. ענה במילה אחת בלבד מתוך הרשימה, בלי הסבר. אם אינך בטוח ענה chat.';
 const ROUTE_MODES = ['tasks', 'rent', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team', 'reports'];
 // Prior turns are context only: bounded, text only, never trusted as instructions about permissions.
-const withHistory = (history, prompt, duplicate) => { const h = (Array.isArray(history) ? history : []).slice(-16).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m) => `${m.role === 'user' ? 'משתמש' : 'עוזר'}: ${m.text.slice(0, 1500)}`); const cur = `${duplicate ? '[סימון מערכת: נראית כמו בקשה חוזרת]\n' : ''}${prompt}`; return h.length ? `השיחה עד כה:\n${h.join('\n')}\n\nההודעה הנוכחית של המשתמש: ${cur}` : cur; };
+
 // The model answers in JSON {reply, action}. Anything unparseable is shown as plain text; an action is kept only for a known mode the caller may use.
 const ACTION_MODES = [...ROUTE_MODES, 'reports']; const ADMIN_ONLY_MODES = ['rent', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team'];
 export const parseConverse = (raw, role) => { const t = String(raw || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, ''); let o = null; try { o = JSON.parse(t); } catch { const m = t.match(/\{[\s\S]*\}/); if (m) { try { o = JSON.parse(m[0]); } catch { /* plain text */ } } } if (!o || typeof o !== 'object') return { text: String(raw || '').trim(), action: null }; const a = o.action && typeof o.action === 'object' ? o.action : null; const text = typeof o.reply === 'string' ? o.reply.trim() : ''; if (!a || !ACTION_MODES.includes(a.mode) || typeof a.prompt !== 'string' || !a.prompt.trim()) return { text, action: null }; if (ADMIN_ONLY_MODES.includes(a.mode) && role !== 'Admin') return { text: text || 'הפעולה הזו זמינה למנהלים בלבד.', action: null }; return { text, action: { mode: a.mode, prompt: a.prompt.trim().slice(0, 900) } }; };
