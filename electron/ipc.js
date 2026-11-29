@@ -8,12 +8,14 @@ export const setupIpcHandlers = (getMainWindow = () => null) => {
 
   ipcMain.handle('show-license-notification', async (_event, payload) => {
     if (!Notification.isSupported()) return false;
-    // silent: false keeps the OS alert sound; timeoutType 'never' keeps the toast
-    // on screen until the user dismisses it; clicking it brings the app forward.
+    // silent: true because the renderer plays the owner's tone itself (Electron
+    // cannot attach a custom sound file to a Windows toast); timeoutType 'never'
+    // keeps the toast on screen until the user dismisses it; clicking it brings
+    // the app forward.
     const notification = new Notification({
       title: String(payload?.title || 'KinderGuard'),
       body: String(payload?.body || ''),
-      silent: false,
+      silent: true,
       urgency: 'critical',
       timeoutType: 'never',
     });

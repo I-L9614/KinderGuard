@@ -1,6 +1,6 @@
 {
   "name": "kinderguard",
-  "version": "0.3.28",
+  "version": "0.3.29",
   "private": true,
   "description": "KinderGuard desktop app for managing daycare branches and permit renewals.",
   "main": "electron/main.js",

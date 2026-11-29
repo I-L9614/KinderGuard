@@ -125,13 +125,22 @@ const retryNote = () => (lastRetryAt ? `<small class="muted" data-retry-note sty
 const markRetry = (fn) => () => { lastRetryAt = new Date().toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem' }); return fn(); };
 const toast = (text, kind = 'info') => { const node = document.createElement('div'); node.className = `toast toast-${kind}`; node.textContent = text; document.body.append(node); setTimeout(() => node.remove(), 3600); };
 
-// Two-tone chime played alongside the native desktop notification. WebAudio needs
-// no asset file, and the Electron window allows autoplay (set in main.js).
+// The owner's notification tone (short-short-long pluck on his hummed E-A-E motif),
+// served as a bundled mp3. The Electron window allows autoplay (set in main.js); if
+// playback is refused anywhere else, a short WebAudio chime plays instead so a
+// notification is never silent.
 const playNotificationSound = () => {
+  try {
+    const audio = new Audio('/kg-notification.mp3');
+    const played = audio.play();
+    if (played && typeof played.catch === 'function') played.catch(playSynthChime);
+  } catch { playSynthChime(); }
+};
+const playSynthChime = () => {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
-    const ctx = playNotificationSound.ctx || (playNotificationSound.ctx = new Ctx());
+    const ctx = playSynthChime.ctx || (playSynthChime.ctx = new Ctx());
     if (ctx.state === 'suspended') ctx.resume();
     const now = ctx.currentTime;
     [880, 1174.66].forEach((freq, index) => {
