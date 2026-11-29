@@ -244,6 +244,25 @@ describe('rent actions (record changes only, admin only, existing controllers)',
     await request(app).post(`/api/ai/proposals/${c.actions[0].proposalId}/confirm`).set('Authorization', `Bearer ${t}`).expect(403);
     expect((await RentPayment.findById(p._id)).status).toBe('Pending');
   });
+  it('similar payments of the same branch and payer: the card asks which one, nothing runs without the choice, the chosen one is the one handed', async () => {
+    const { u, t } = await mk({ aiEnabled: true });
+    const a = await mkPayment(u._id, { amount: 1111, dueDate: new Date('2026-12-05T09:00:00Z') });
+    const b = await mkPayment(u._id, { amount: 2222, dueDate: new Date('2027-01-05T09:00:00Z') });
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ actions: [{ type: 'rent_mark_handed', paymentId: String(a._id) }] }), costUsd: 0 });
+    const r = (await request(app).post('/api/ai/rent/propose').set('Authorization', `Bearer ${t}`).send({ prompt: 'סמן את הצ׳ק של גן כנמסר' }).expect(200)).body;
+    expect(r.actions[0].needsChoice).toBe(true); expect(r.actions[0].choiceField).toBe('paymentId'); expect(r.actions[0].candidates.length).toBe(2);
+    const cf = async (id, bodyObj) => { const { default: AP } = await import('../src/models/AiProposal.js'); const ty = (await AP.findById(id)).action.type; const g = await request(app).post('/api/auth/step-up').set('Authorization', `Bearer ${t}`).send({ password: 'Password123', action: `ai:${ty}`, scope: id }); return request(app).post(`/api/ai/proposals/${id}/confirm`).set('Authorization', `Bearer ${t}`).set('X-Step-Up', g.body.stepUpToken).send(bodyObj); };
+    expect((await cf(r.actions[0].proposalId, {})).status).toBe(400);
+    expect((await RentPayment.findById(a._id)).status).toBe('Pending');
+    expect((await cf(r.actions[0].proposalId, { branchId: String(b._id) })).status).toBe(200);
+    expect((await RentPayment.findById(b._id)).status).toBe('Handed');
+    expect((await RentPayment.findById(a._id)).status).toBe('Pending');
+    // a request that names the amount is not ambiguous
+    const c = await mkPayment(u._id, { amount: 3333, dueDate: new Date('2027-02-05T09:00:00Z') });
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ actions: [{ type: 'rent_mark_handed', paymentId: String(a._id) }] }), costUsd: 0 });
+    const r2 = (await request(app).post('/api/ai/rent/propose').set('Authorization', `Bearer ${t}`).send({ prompt: 'סמן את הצ׳ק של 1,111 כנמסר' }).expect(200)).body;
+    expect(r2.actions[0].needsChoice).toBeFalsy(); expect(r2.actions[0].paymentId).toBe(String(a._id)); void c;
+  });
   it('proposal changes nothing; confirm marks handed once through the real controller', async () => {
     const { u, t } = await mk({ aiEnabled: true }); const p = await mkPayment(u._id);
     const r = (await prop(t, [{ type: 'rent_mark_handed', paymentId: String(p._id) }, { type: 'rent_mark_cleared', paymentId: 'not-mine' }, { type: 'rent_revert_payment', paymentId: String(p._id), reason: 'x' }])).body;

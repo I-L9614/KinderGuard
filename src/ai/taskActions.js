@@ -179,11 +179,12 @@ export const createTaskActionsRouter = ({ client }) => {
     const pend = await AiProposal.findOne({ _id: id, userId: req.user._id, status: 'pending' }).select('action');
     if (pend?.action?.needsChoice) {
       const c = (pend.action.candidates || []).find((x) => x.id === String(req.body?.branchId || ''));
-      if (!c) return res.status(400).json({ message: pend.action.choiceField === 'amountScope' ? 'בחרו אם שינוי הסכום חל למפרע או מכאן ולהבא לפני האישור.' : 'בחרו את הסניף המדויק לפני האישור.' });
+      if (!c) return res.status(400).json({ message: pend.action.choiceField === 'amountScope' ? 'בחרו אם שינוי הסכום חל למפרע או מכאן ולהבא לפני האישור.' : (pend.action.choiceField === 'paymentId' ? 'בחרו את התשלום המדויק לפני האישור.' : pend.action.choiceField === 'groupId' ? 'בחרו את התשלום המרוכז המדויק לפני האישור.' : 'בחרו את הסניף המדויק לפני האישור.') });
       if (pend.action.choiceField === 'authorityId') { claimSet['action.authorityId'] = c.id; claimSet['action.name'] = c.name; claimSet['action.kind'] = c.kind; claimSet['action.version'] = c.version; if (c.activeAgreements > 0) return res.status(409).json({ message: 'לגוף שנבחר יש הסכמים פעילים. סגרו אותם לפני המחיקה.' }); }
       else if (pend.action.choiceField === 'agreementPayer') { claimSet['action.authorityId'] = c.id; claimSet['action.authorityName'] = c.name; }
       else if (pend.action.choiceField === 'branchPayer') { claimSet['action.fields.authorityId'] = c.id; }
       else if (pend.action.choiceField === 'amountScope') { claimSet['action.changes.amountScope'] = c.id; if (c.id === 'future') claimSet['action.changes.amountEffectiveFrom'] = String(req.body.amountEffectiveFrom); }
+      else if (pend.action.choiceField === 'paymentId' || pend.action.choiceField === 'groupId') { for (const [k, v] of Object.entries(c.fields || {})) claimSet[`action.${k}`] = v; }
       else if (pend.action.choiceField === 'licenseId') { for (const k of ['licenseId', 'version', 'branchName', 'typeName', 'expiry', 'fileName']) if (c.fields?.[k] !== undefined) claimSet[`action.${k}`] = c.fields[k]; }
       else { claimSet['action.branchId'] = c.id; claimSet['action.currentName'] = c.name; }
       if (c.detail && pend.action.choiceField !== 'amountScope') claimSet['action.choiceDetail'] = c.detail;

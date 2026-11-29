@@ -1,3 +1,4 @@
+import { promptPointsAt, MAX_CANDIDATES } from './paymentChoice.js';
 import express from 'express';
 import { body } from 'express-validator';
 import { protect, authorizeRoles } from '../middleware/authMiddleware.js';
@@ -28,7 +29,7 @@ const str = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) 
 const validDay = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && day(s) === s;
 const METHOD = { cheque: 'צ\'ק', transfer: 'העברה בנקאית' };
 
-export const sanitizeGroupActions = (raw, { payments, groups }) => {
+export const sanitizeGroupActions = (raw, { payments, groups }, prompt = '') => {
   let o; try { o = JSON.parse(String(raw).replace(/^```(?:json)?\s*|\s*```$/g, '').trim()); } catch { o = {}; }
   if (!o || typeof o !== 'object') o = {};
   const pById = new Map(payments.map((p) => [String(p._id), p])); const gById = new Map(groups.map((g) => [String(g._id), g]));
@@ -54,6 +55,14 @@ export const sanitizeGroupActions = (raw, { payments, groups }) => {
     if (!def.from.includes(g.status)) { rejected.push(`"${g.authorityName}" במצב ${g.status}, הפעולה לא אפשרית`); continue; }
     if (a.type === 'group_mark_handed' && g.method !== 'cheque') { rejected.push('סימון "נמסר" רלוונטי רק לצ\'ק'); continue; }
     const reason = str(a.reason, 200); if (def.needsReason && !reason) { rejected.push('הפעולה דורשת סיבה'); continue; }
+    const sibs = groups.filter((x) => String(x._id) !== String(g._id) && x.authorityName === g.authorityName && x.method === g.method && def.from.includes(x.status));
+    if (sibs.length && !promptPointsAt(prompt, { amount: g.totalAmount, dueDate: g.dueDate })) {
+      const cands = [g, ...sibs].sort((x, y) => new Date(x.dueDate) - new Date(y.dueDate)).slice(0, MAX_CANDIDATES);
+      usedGroup.delete(String(g._id));
+      actions.push({ type: a.type, domain: 'payment_group', sensitive: true, needsChoice: true, choiceField: 'groupId', groupId: null, authorityName: g.authorityName, method: g.method, methodLabel: METHOD[g.method] || '', total: null, dueDate: null, currentStatus: null, version: null, reason, allocations: [],
+        candidates: cands.map((x) => ({ id: String(x._id), name: `${day(x.dueDate)} · ${Number(x.totalAmount).toLocaleString('he-IL')} ₪ · ${x.status}`, fields: { groupId: String(x._id), total: x.totalAmount, dueDate: day(x.dueDate), currentStatus: x.status, version: iso(x.updatedAt), allocations: (x.allocations || []).map((y) => ({ branchName: y.branchName, amount: y.amount })) } })) });
+      continue;
+    }
     actions.push({ type: a.type, domain: 'payment_group', sensitive: true, groupId: String(g._id), authorityName: g.authorityName, method: g.method, methodLabel: METHOD[g.method] || '', total: g.totalAmount, dueDate: day(g.dueDate), currentStatus: g.status, version: iso(g.updatedAt), reason, allocations: g.allocations.map((x) => ({ branchName: x.branchName, amount: x.amount })) });
   }
   return { summary: str(o.summary, 300), actions, rejected };
@@ -87,7 +96,7 @@ export const createGroupActionsRouter = ({ client, AiProposal }) => {
     const context = { today: day(new Date()), payments: payments.map((p) => ({ id: String(p._id), branch: p.branchName, authority: p.authorityName, authorityId: String(p.authorityId), method: p.method, amount: p.amount, dueDate: day(p.dueDate) })), groups: groups.map((g) => ({ id: String(g._id), authority: g.authorityName, method: g.method, total: g.totalAmount, dueDate: day(g.dueDate), status: g.status, branches: g.allocations.map((x) => x.branchName) })) };
     try {
       const { text, costUsd, truncated } = await client.ask({ system: SYSTEM, prompt: `${JSON.stringify(context)}\n\nבקשת המשתמש: ${req.body.prompt}`, maxOutput: 2000 });
-      const out = sanitizeGroupActions(truncated ? '' : text, { payments, groups });
+      const out = sanitizeGroupActions(truncated ? '' : text, { payments, groups }, req.body.prompt);
       const docs = await AiProposal.insertMany(out.actions.map((action) => ({ userId: req.user._id, adminId, action, promptExcerpt: req.body.prompt.slice(0, 300), expiresAt: new Date(Date.now() + 30 * 60 * 1000) })));
       logger.info(`ai.paymentgroup.propose user=${req.user._id} proposed=${out.actions.length} costUsd=${costUsd}`);
       res.json({ ...out, actions: out.actions.map((a, i) => ({ ...a, proposalId: String(docs[i]._id) })), branches: [], costUsd });

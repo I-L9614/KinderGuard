@@ -110,3 +110,15 @@ describe('payment group creation race', () => {
     expect((await RentPayment.findById(onlyA._id)).groupId).toBeNull();
   });
 });
+
+describe('grouped payment actions: which one?', () => {
+  it('two similar groups of the same payer: asks, with both as candidates; naming the total or date settles it', () => {
+    const ctx = { payments: [], groups: [G('g1'), G('g2', { totalAmount: 900, dueDate: new Date('2027-03-05') })] };
+    const raw = JSON.stringify({ actions: [{ type: 'group_mark_handed', groupId: 'g1' }] });
+    const asked = sanitizeGroupActions(raw, ctx, 'סמן את התשלום המרוכז של עירייה כנמסר');
+    expect(asked.actions[0].needsChoice).toBe(true); expect(asked.actions[0].choiceField).toBe('groupId'); expect(asked.actions[0].candidates.map((c) => c.id).sort()).toEqual(['g1', 'g2']);
+    expect(asked.actions[0].candidates[0].fields.version).toBeTruthy();
+    const named = sanitizeGroupActions(raw, ctx, 'סמן כנמסר את התשלום המרוכז של 300 ₪');
+    expect(named.actions[0].needsChoice).toBeFalsy(); expect(named.actions[0].groupId).toBe('g1');
+  });
+});
