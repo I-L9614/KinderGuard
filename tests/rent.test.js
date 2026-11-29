@@ -881,3 +881,40 @@ describe('Amount-less and outgoing rent records', () => {
     expect(list.body.agreements.find((a) => a._id === res.body._id).branchId.kind).toBe('daycare');
   });
 });
+
+describe('Monthly change re-derives quarterly and annual (0.3.27)', () => {
+  const mk = (extra) => request(app).post('/api/rent/agreements').set(auth()).send({
+    branchId, authorityId, frequency: 'monthly', paymentMethod: 'cheque', firstDueDate: daysFromNow(3), ...extra,
+  }).expect(201);
+
+  it('derived annual and quarterly follow a new monthly amount (retroactive)', async () => {
+    const c = await mk({ monthlyAmount: 2000 });
+    expect(c.body.annualAmount).toBe(24000); expect(c.body.quarterlyAmount).toBe(6000);
+    const r = await request(app).patch(`/api/rent/agreements/${c.body._id}`).set(auth()).send({ monthlyAmount: 20000, amountScope: 'all' }).expect(200);
+    expect(r.body.annualAmount).toBe(240000); expect(r.body.quarterlyAmount).toBe(60000);
+    const rows = await RentPayment.find({ agreementId: c.body._id });
+    expect(rows.every((p) => p.amount === 20000)).toBe(true);
+  });
+
+  it('from-now-on scope also moves the derived figures and only payments from the date', async () => {
+    const c = await mk({ monthlyAmount: 1000 });
+    const before = await RentPayment.find({ agreementId: c.body._id }).sort({ dueDate: 1 });
+    const from = new Date(before[2].dueDate).toISOString().slice(0, 10);
+    const r = await request(app).patch(`/api/rent/agreements/${c.body._id}`).set(auth()).send({ monthlyAmount: 1500, amountScope: 'future', amountEffectiveFrom: from }).expect(200);
+    expect(r.body.annualAmount).toBe(18000); expect(r.body.quarterlyAmount).toBe(4500);
+    const after = await RentPayment.find({ agreementId: c.body._id }).sort({ dueDate: 1 });
+    expect(after[0].amount).toBe(1000); expect(after[2].amount).toBe(1500);
+  });
+
+  it('a hand-entered annual or quarterly figure is not overwritten', async () => {
+    const c = await mk({ monthlyAmount: 2000, annualAmount: 20000, quarterlyAmount: 5500 });
+    const r = await request(app).patch(`/api/rent/agreements/${c.body._id}`).set(auth()).send({ monthlyAmount: 3000, amountScope: 'all' }).expect(200);
+    expect(r.body.annualAmount).toBe(20000); expect(r.body.quarterlyAmount).toBe(5500);
+  });
+
+  it('an explicit annual figure sent with the monthly change wins', async () => {
+    const c = await mk({ monthlyAmount: 2000 });
+    const r = await request(app).patch(`/api/rent/agreements/${c.body._id}`).set(auth()).send({ monthlyAmount: 3000, annualAmount: 30000, amountScope: 'all' }).expect(200);
+    expect(r.body.annualAmount).toBe(30000); expect(r.body.quarterlyAmount).toBe(9000);
+  });
+});

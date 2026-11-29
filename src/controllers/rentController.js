@@ -50,6 +50,18 @@ const loadAgreement = (req, adminId) => RentAgreement.findOne({
 const staleAgreement = (res) => res.status(409).json({ message: 'ההסכם השתנה מאז ההצעה. בקשו הצעה חדשה.' });
 const isVersionError = (e) => e && (e.name === 'VersionError' || e.name === 'DocumentNotFoundError');
 
+// What the stored quarterly/annual figures become when the monthly amount changes to newMonthly. A key is
+// present only when the figure must change: it was empty, or still equal to the old monthly x 3 / x 12
+// (derived, never entered by hand). Hand-entered figures are not returned, so callers leave them alone.
+export const deriveFollowingFigures = (agreement, newMonthly) => {
+  const out = {};
+  const old = agreement.monthlyAmount;
+  const follows = (stored, factor) => stored == null || (old != null && Math.abs(stored - old * factor) < 0.005);
+  if (follows(agreement.annualAmount, 12)) out.annualAmount = Math.round(newMonthly * 12 * 100) / 100;
+  if (follows(agreement.quarterlyAmount, 3)) out.quarterlyAmount = Math.round(newMonthly * 3 * 100) / 100;
+  return out;
+};
+
 export const periodAmount = (agreement) => (agreement.frequency === 'quarterly'
   ? (agreement.quarterlyAmount ?? (agreement.monthlyAmount != null ? agreement.monthlyAmount * 3 : (agreement.annualAmount != null ? agreement.annualAmount / 4 : null)))
   : agreement.frequency === 'annual' ? agreement.annualAmount
@@ -559,9 +571,12 @@ export const updateAgreement = async (req, res) => {
   if (body.monthlyAmount !== undefined) {
     const monthly = Number(body.monthlyAmount);
     if (!(monthly > 0)) return res.status(400).json({ message: 'יש להזין סכום חודשי חיובי' });
+    // Quarterly and annual figures that were only derived from the old monthly amount (empty, or exactly
+    // old x 3 / old x 12) follow the new monthly amount. A figure that differs was agreed by hand: untouched.
+    const derived = deriveFollowingFigures(agreement, monthly);
     agreement.monthlyAmount = monthly;
-    if (body.annualAmount === undefined && agreement.annualAmount == null) agreement.annualAmount = monthly * 12;
-    if (body.quarterlyAmount === undefined && agreement.quarterlyAmount == null) agreement.quarterlyAmount = monthly * 3;
+    if (body.annualAmount === undefined && derived.annualAmount !== undefined) agreement.annualAmount = derived.annualAmount;
+    if (body.quarterlyAmount === undefined && derived.quarterlyAmount !== undefined) agreement.quarterlyAmount = derived.quarterlyAmount;
   }
   // Schedule fields become editable here so an amount-less record can be
   // completed later; once an amount exists all three must be present.

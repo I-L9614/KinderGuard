@@ -7,7 +7,7 @@ import RentAgreement from '../models/RentAgreement.js';
 import Branch from '../models/Branch.js';
 import Authority from '../models/Authority.js';
 import { getAdminId } from '../utils/access.js';
-import { createAgreement, updateAgreement, closeAgreement, deleteAgreementDocument, periodAmount } from '../controllers/rentController.js';
+import { createAgreement, updateAgreement, closeAgreement, deleteAgreementDocument, periodAmount, deriveFollowingFigures } from '../controllers/rentController.js';
 import { normName } from '../utils/normName.js';
 import logger from '../utils/logger.js';
 import { requireAiAccess } from './aiAccess.js';
@@ -156,10 +156,11 @@ export const sanitizeAgreementActions = (raw, agreements, ctx = {}) => {
       if (a.direction !== base.current.direction) { if (DIR_WORDS[a.direction].test(String(ctx.prompt || ''))) changes.direction = a.direction; else rejected.push('שינוי כיוון ההסכם לא הופיע במפורש בבקשה. כתבו אם הרשות משלמת לכם או שאתם משלמים'); }
     }
     if (!Object.keys(changes).length) { rejected.push('אין שינוי בהסכם'); continue; }
-    // Mirror the controller: the figure is always the MONTHLY amount; quarterly/annual
-    // figures are only derived when empty. Show what each scheduled payment will be.
-    const sim = { frequency: changes.frequency || cur.frequency, monthlyAmount: changes.monthlyAmount ?? cur.monthlyAmount, quarterlyAmount: changes.quarterlyAmount ?? cur.quarterlyAmount ?? (changes.monthlyAmount ? changes.monthlyAmount * 3 : null), annualAmount: changes.annualAmount ?? cur.annualAmount ?? (changes.monthlyAmount ? changes.monthlyAmount * 12 : null) };
-    const effect = { beforeFrequency: cur.frequency, afterFrequency: sim.frequency, before: periodAmount(cur) ?? null, after: periodAmount(sim) ?? null };
+    // Mirror the controller: a monthly change re-derives quarterly/annual figures that were only derived from
+    // the old monthly amount; hand-entered ones stay. Show what each scheduled payment will be.
+    const follow = changes.monthlyAmount ? deriveFollowingFigures(cur, changes.monthlyAmount) : {};
+    const sim = { frequency: changes.frequency || cur.frequency, monthlyAmount: changes.monthlyAmount ?? cur.monthlyAmount, quarterlyAmount: changes.quarterlyAmount ?? follow.quarterlyAmount ?? cur.quarterlyAmount ?? null, annualAmount: changes.annualAmount ?? follow.annualAmount ?? cur.annualAmount ?? null };
+    const effect = { beforeFrequency: cur.frequency, afterFrequency: sim.frequency, before: periodAmount(cur) ?? null, after: periodAmount(sim) ?? null, afterQuarterly: sim.quarterlyAmount, afterAnnual: sim.annualAmount };
     // An amount edit must say whether it is retroactive or from a date onward. The user picks on the card; there is no default.
     const moved = effect.before != null && effect.after != null && effect.after !== effect.before;
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });

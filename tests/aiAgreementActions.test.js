@@ -167,10 +167,13 @@ describe('agreement actions end to end', () => {
     expect(stale.code).toBe(409);
     expect([3000, 4000]).toContain((await RentAgreement.findById(ag2._id)).monthlyAmount);
   });
-  it('amount is monthly; effect mirrors controller (stored quarterly figure keeps payments unchanged)', async () => {
-    const { u } = await mk({ aiEnabled: true, password: 'Password123' }); const ag = await mkAgr(u, { frequency: 'quarterly', quarterlyAmount: 3000, monthlyAmount: 1000 });
+  it('amount is monthly; effect mirrors controller (derived figures follow, hand-entered quarterly keeps payments unchanged)', async () => {
+    const { u } = await mk({ aiEnabled: true, password: 'Password123' }); const ag = await mkAgr(u, { frequency: 'quarterly', quarterlyAmount: 3300, monthlyAmount: 1000 });
     const r = sanitizeAgreementActions(JSON.stringify({ actions: [{ type: 'update_agreement', agreementId: String(ag._id), monthlyAmount: 1500 }] }), [ag.toObject()]);
-    expect(r.actions[0].effect).toEqual({ beforeFrequency: 'quarterly', afterFrequency: 'quarterly', before: 3000, after: 3000 });
+    expect(r.actions[0].effect).toMatchObject({ beforeFrequency: 'quarterly', afterFrequency: 'quarterly', before: 3300, after: 3300, afterQuarterly: 3300 });
+    const agD = await mkAgr(u, { frequency: 'quarterly', quarterlyAmount: 3000, annualAmount: 12000, monthlyAmount: 1000 });
+    const rD = sanitizeAgreementActions(JSON.stringify({ actions: [{ type: 'update_agreement', agreementId: String(agD._id), monthlyAmount: 1500 }] }), [agD.toObject()]);
+    expect(rD.actions[0].effect).toMatchObject({ before: 3000, after: 4500, afterQuarterly: 4500, afterAnnual: 18000 });
     const ag2 = await mkAgr(u, { frequency: 'quarterly', monthlyAmount: 1000, quarterlyAmount: undefined });
     const r2 = sanitizeAgreementActions(JSON.stringify({ actions: [{ type: 'update_agreement', agreementId: String(ag2._id), monthlyAmount: 1500 }] }), [ag2.toObject()]);
     expect(r2.actions[0].effect.after).toBe(4500);
