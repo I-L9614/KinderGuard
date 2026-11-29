@@ -54,7 +54,7 @@ export async function captureUiEvidence({ exe, outDir, cdpPort, fail, ok }) {
     const appLog = path.join(os.tmpdir(), 'kg-ui-evidence.log');
     fs.rmSync(appLog, { force: true });
     const appLogFd = fs.openSync(appLog, 'w');
-    child = spawn(exe, ['--remote-debugging-port=' + cdpPort], { stdio: ['ignore', appLogFd, appLogFd] });
+    child = spawn(exe, ['--remote-debugging-port=' + cdpPort], { stdio: ['ignore', appLogFd, appLogFd], env: { ...process.env, KINDERGUARD_EMBEDDED: '1' } });
 
     let healthy = false;
     for (let i = 0; i < 60 && !healthy; i++) {
