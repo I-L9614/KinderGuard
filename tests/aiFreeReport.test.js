@@ -31,6 +31,12 @@ describe('parseFreeSpec', () => {
     expect(parseFreeSpec('{"entity":"rent_payments","from":"2026-03-01","to":"2026-01-01"}', ADMIN, 'שכירות').clarify).toContain('טווח');
     expect(parseFreeSpec('{"entity":"rent_payments","from":"2019-01-01","to":"2020-01-01"}', ADMIN, 'שכירות').clarify).toContain('2020');
   });
+  it('defaults the range to all-time when another condition carries the request (e.g. handed-not-cleared)', () => {
+    const r = parseFreeSpec('{"entity":"rent_payments","status":"Handed"}', ADMIN, "כמה צ'קים נמסרו ועוד לא נפרעו?");
+    expect(r.spec.from).toBe('2020-01-01');
+    expect(r.spec.to >= '2026-11-29').toBe(true);
+    expect(r.spec.status).toBe('Handed');
+  });
   it('every name and status must appear in the user words, exactly like the ready picker', () => {
     const ok = parseFreeSpec('{"entity":"rent_payments","from":"2026-01-01","to":"2026-03-01","branch":"גן השקמה","status":"Cleared"}', ADMIN, 'תשלומים שנפרעו בגן השקמה');
     expect(ok.spec).toMatchObject({ branch: 'גן השקמה', status: 'Cleared' });

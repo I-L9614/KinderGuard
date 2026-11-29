@@ -5,6 +5,7 @@ import RentPayment from '../models/RentPayment.js';
 import { getAdminId } from '../utils/access.js';
 import { normName } from '../utils/normName.js';
 import { roundShekel, shekel } from '../utils/money.js';
+import { israelToday } from '../utils/israelTime.js';
 
 // runReport (the ready-report reader) is injected by the caller to keep the import one-directional.
 
@@ -36,11 +37,12 @@ export const FREE_ENTITIES = {
   },
 };
 
-export const freeReportSystem = () => `אתה בונה תוכנית דוח קריאה בלבד במערכת KinderGuard, כשאין דוח מוכן שמתאים לבקשה. החזר JSON בלבד, בלי טקסט נוסף. אין לך גישה לנתונים.
+export const freeReportSystem = () => { const t = israelToday(); return `אתה בונה תוכנית דוח קריאה בלבד במערכת KinderGuard, כשאין דוח מוכן שמתאים לבקשה. החזר JSON בלבד, בלי טקסט נוסף. אין לך גישה לנתונים.
+התאריך היום: ${t.toISOString().slice(0, 10)}. "השנה" = ${t.getUTCFullYear()}, "החודש" = החודש הקלנדרי הנוכחי. חודש בלי שנה = ההופעה האחרונה של אותו חודש.
 מבנה כללי: {"entity": אחת מ-${Object.keys(FREE_ENTITIES).join(', ')}, "title": "כותרת קצרה בעברית", ...שדות לפי הישות}. אם משהו חסר או לא ברור (איזה סניף, אילו תאריכים, איזה סוג אישור) החזר {"clarify": "שאלת הבהרה קצרה בעברית"}. אם הבקשה לא מתאימה לאף ישות החזר {"entity": null}.
-ישות rent_payments - תשלומי שכירות בטווח חופשי: {"from": "YYYY-MM-DD" (חובה), "to": "YYYY-MM-DD" (חובה, כולל), "branch": "שם סניף כפי שנכתב בבקשה" (אופציונלי), "authority": "שם גוף משלם כפי שנכתב" (אופציונלי), "status": Pending|Handed|Cleared|Cancelled (רק אם נכתב במפורש: ממתין/נמסר/נפרע/בוטל), "groupBy": branch|authority|month|status (אופציונלי - פירוט לפי), "metric": list|sum|count (list=רשימת תשלומים, sum=סכומים, count=כמה תשלומים; ברירת מחדל: sum כשיש groupBy, אחרת list)}. המר תאריכים בעברית ל-ISO: "ממרץ עד מאי 2026" = from 2026-03-01 to 2026-05-31. "כל 2025" = 2025-01-01 עד 2025-12-31. חודש בלי שנה = הופעה אחרונה של אותו חודש.
+ישות rent_payments - תשלומי שכירות בטווח חופשי: {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD" (כולל; כשיש תנאי אחר כמו סטטוס או סניף אפשר לדלג על התאריכים והשרת יכסה הכול), "branch": "שם סניף כפי שנכתב בבקשה" (אופציונלי), "authority": "שם גוף משלם כפי שנכתב" (אופציונלי), "status": Pending|Handed|Cleared|Cancelled (רק אם נכתב במפורש: ממתין/נמסר/נפרע/בוטל), "groupBy": branch|authority|month|status (אופציונלי - פירוט לפי), "metric": list|sum|count (list=רשימת תשלומים, sum=סכומים, count=כמה תשלומים; ברירת מחדל: sum כשיש groupBy, אחרת list)}. המר תאריכים בעברית ל-ISO: "ממרץ עד מאי 2026" = from 2026-03-01 to 2026-05-31. "כל 2025" = 2025-01-01 עד 2025-12-31.
 ישות licenses_missing - סניפים שחסר להם אישור אחד או יותר (אין להם בכלל, או שפג התוקף): {"types": ["שם סוג אישור כפי שנכתב", ...] (חובה, עד 5), "branch": "שם סניף כפי שנכתב" (אופציונלי), "intersect": true רק כשמבקשים מעונות שחסרים להם כל הסוגים יחד (גם וגם)}. דוגמה: "אילו מעונות חסרים להם גם בודק חשמל 5 שנתי וגם חשמלאי מוסמך שנתי" = {"entity":"licenses_missing","types":["בודק חשמל 5 שנתי","חשמלאי מוסמך שנתי"],"intersect":true}.
-אם יש שיחה קודמת, ההודעה הנוכחית היא ההמשך שלה: פתור הפניות לפי ההקשר.`;
+אם יש שיחה קודמת, ההודעה הנוכחית היא ההמשך שלה: פתור הפניות לפי ההקשר.`; };
 
 // Validates the model's plan. Returns { spec } or { untraced: true } or { clarify } or null.
 export const parseFreeSpec = (raw, user, traceText) => {
@@ -54,6 +56,8 @@ export const parseFreeSpec = (raw, user, traceText) => {
   const spec = { entity: o.entity, title: clip(o.title, 80) || def.label };
   const tracedName = (v) => { const s = clip(v, 80); return s && text.includes(normName(s)) ? s : null; };
   if (o.entity === 'rent_payments') {
+    const hasOther = !!(o.branch || o.authority || o.status);
+    if (!o.from && !o.to && hasOther) { o.from = '2020-01-01'; o.to = israelToday().toISOString().slice(0, 10); }
     if (!validDay(o.from) || !validDay(o.to) || o.from > o.to) return { clarify: 'לאיזה טווח תאריכים? כתבו מאיזה תאריך עד איזה תאריך.' };
     if (o.from < '2020-01-01') return { clarify: 'אפשר להפיק דוח החל מינואר 2020.' };
     spec.from = o.from; spec.to = o.to;
