@@ -361,6 +361,21 @@ describe('Rent module', () => {
     expect(inbox.map((n) => n.rentTrigger).sort()).toEqual(expect.arrayContaining(['month_before_series_end', 'week_before_series_end', 'series_end_day']));
   });
 
+  it('series without an entered end date: the agreement end is its last cheque, one alert only', async () => {
+    const res = await request(app).post('/api/rent/agreements').set(auth()).send({
+      branchId, authorityId, monthlyAmount: 6300, frequency: 'monthly', paymentMethod: 'cheque', firstDueDate: daysFromNow(15),
+      chequeSeries: { depositedCount: 2, seriesEndDate: daysFromNow(15) },
+    }).expect(201);
+    await RentAgreement.updateOne({ _id: res.body._id }, { $unset: { 'chequeSeries.seriesEndDate': 1 } });
+    await RentPayment.deleteMany({ agreementId: res.body._id });
+    await RentReminder.deleteMany({ rentAgreementId: res.body._id });
+    const lastDue = new Date(daysFromNow(5));
+    await RentPayment.create({ adminId: res.body.adminId, agreementId: res.body._id, branchId, authorityId, dueDate: lastDue, amount: 6300, method: 'cheque', status: 'Pending' });
+    await generateDueRentReminders(); await generateDueRentReminders();
+    const rows = await RentReminder.find({ rentAgreementId: res.body._id, status: 'Open' });
+    expect(rows.map((r) => r.rentTrigger)).toEqual(['week_before_series_end']);
+  });
+
   it('reminds one month before a deposited cheque series ends, and re-arms for a renewed series', async () => {
     const res = await request(app).post('/api/rent/agreements').set(auth()).send({
       branchId, authorityId, monthlyAmount: 6200, frequency: 'monthly', paymentMethod: 'cheque',

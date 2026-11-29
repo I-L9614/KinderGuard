@@ -149,17 +149,28 @@ export const generateDueRentReminders = async () => {
   const inMonth = new Date(today.getTime() + MONTH_BEFORE_DAYS * DAYS);
 
   // Per-payment "about to be charged" reminders are retired: only things about to expire (series / agreements, licenses) alert.
-  const seriesEnding = await RentAgreement.find({
+  // One alert per agreement. Its end is the series end date; when none was entered, the due date of the last cheque of its series.
+  const withSeries = await RentAgreement.find({
     status: 'Active',
-    'chequeSeries.seriesEndDate': { $gte: today, $lte: inMonth },
+    $or: [{ 'chequeSeries.seriesEndDate': { $gte: today, $lte: inMonth } }, { 'chequeSeries.seriesEndDate': null, 'chequeSeries.depositedCount': { $gt: 0 } }],
   });
-  for (const agreement of seriesEnding) {
+  const seriesEnding = [];
+  for (const agreement of withSeries) {
+    let end = agreement.chequeSeries?.seriesEndDate || null;
+    if (!end) {
+      const last = await RentPayment.findOne({ agreementId: agreement._id, method: 'cheque', status: { $ne: 'Cancelled' } }).sort({ dueDate: -1 }).select('dueDate');
+      end = last?.dueDate || null;
+    }
+    if (!end || end < today || end > inMonth) continue;
+    seriesEnding.push({ agreement, end });
+  }
+  for (const { agreement, end } of seriesEnding) {
     const branch = await Branch.findById(agreement.branchId).select('name');
     // Same stages as licenses: 30 days, 7 days, the day itself. Only the latest relevant stage is created (no burst after downtime).
-    const daysLeft = Math.round((calendarDay(agreement.chequeSeries.seriesEndDate) - today) / DAYS);
+    const daysLeft = Math.round((calendarDay(end) - today) / DAYS);
     const rentTrigger = daysLeft <= 0 ? 'series_end_day' : daysLeft <= WEEK_BEFORE_DAYS ? 'week_before_series_end' : 'month_before_series_end';
     await RentReminder.updateOne(
-      { rentAgreementId: agreement._id, rentTrigger, seriesEndDate: agreement.chequeSeries.seriesEndDate },
+      { rentAgreementId: agreement._id, rentTrigger, seriesEndDate: end },
       {
         $setOnInsert: {
           adminId: agreement.adminId,
@@ -167,7 +178,7 @@ export const generateDueRentReminders = async () => {
           branchName: branch?.name || '',
           rentAgreementId: agreement._id,
           rentTrigger,
-          seriesEndDate: agreement.chequeSeries.seriesEndDate,
+          seriesEndDate: end,
           method: agreement.paymentMethod,
           status: 'Open',
         },
