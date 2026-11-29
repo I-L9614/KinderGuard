@@ -65,3 +65,29 @@ describe('Refresh token hashing', () => {
     expect(after.revoked).toBe(true);
   });
 });
+
+describe('Android shell session persistence', () => {
+  it('returns the refresh token in the login body to the shell, and refreshes from it without a cookie', async () => {
+    const admin = await mongoose.connection.db.collection('users').findOne({ email: /hash-/ });
+    const login = await request(app).post('/api/users/login').send({ identifier: admin.email, password: 'Password123', shell: 'android' }).expect(200);
+    expect(login.body.token).toBeTruthy();
+    expect(login.body.refreshToken).toBeTruthy();
+    // No cookie at all: the shell's own copy carries the session.
+    const refreshed = await request(app).post('/api/auth/refresh').send({ shell: 'android', refreshToken: login.body.refreshToken }).expect(200);
+    expect(refreshed.body.token).toBeTruthy();
+    expect(refreshed.body.refreshToken).toBeTruthy();
+    expect(refreshed.body.refreshToken).not.toBe(login.body.refreshToken); // rotated
+    // Rotation revoked the first token: presenting it again within the grace window is rejected.
+    await request(app).post('/api/auth/refresh').send({ shell: 'android', refreshToken: login.body.refreshToken }).expect(401);
+  });
+
+  it('never exposes the refresh token in a body without the shell flag', async () => {
+    const admin = await mongoose.connection.db.collection('users').findOne({ email: /hash-/ });
+    const login = await request(app).post('/api/users/login').send({ identifier: admin.email, password: 'Password123' }).expect(200);
+    expect(login.body.refreshToken).toBeUndefined();
+    const cookie = (login.headers['set-cookie'] || []).find((c) => c.startsWith('refreshToken='));
+    const raw = decodeURIComponent(cookie.split(';')[0].split('=')[1]);
+    const refreshed = await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${raw}`]).expect(200);
+    expect(refreshed.body.refreshToken).toBeUndefined();
+  });
+});

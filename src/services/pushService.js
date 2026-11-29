@@ -1,5 +1,6 @@
 import * as webpush from 'web-push';
 import PushSubscription from '../models/PushSubscription.js';
+import logger from '../utils/logger.js';
 
 // Web push (VAPID). Keys come from the environment: VAPID_PUBLIC_KEY and
 // VAPID_PRIVATE_KEY, with VAPID_SUBJECT optional. Without both keys push is
@@ -45,8 +46,13 @@ export const pushToUsers = async (userIds, payload, send) => {
       await sender({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }, body);
       sent += 1;
     } catch (error) {
-      if (error?.statusCode === 404 || error?.statusCode === 410) {
+      // Without this log a send that the push service rejects (or a registration
+      // it invalidated) is invisible: the client only sees the delivered count.
+      const statusCode = error?.statusCode || 0;
+      logger.warn(`push send failed for user ${sub.userId}: status ${statusCode || 'n/a'} - ${String(error?.message || error).slice(0, 150)}`);
+      if (statusCode === 404 || statusCode === 410) {
         await PushSubscription.deleteOne({ _id: sub._id });
+        logger.info(`push subscription removed as dead for user ${sub.userId}`);
       }
     }
   }

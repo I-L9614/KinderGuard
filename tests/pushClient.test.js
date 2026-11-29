@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { urlBase64ToUint8Array, androidShellInfo, shellUpdateAvailable } from '../frontend/pushClient.js';
+import { urlBase64ToUint8Array, androidShellInfo, shellUpdateAvailable, pushSyncPlan } from '../frontend/pushClient.js';
 
 describe('urlBase64ToUint8Array', () => {
   it('decodes a base64url VAPID key into bytes', () => {
@@ -29,5 +29,25 @@ describe('shellUpdateAvailable', () => {
     expect(shellUpdateAvailable(2, 2)).toBe(false);
     expect(shellUpdateAvailable(3, 2)).toBe(false);
     expect(shellUpdateAvailable(0, Number('x'))).toBe(false);
+  });
+});
+
+describe('pushSyncPlan', () => {
+  const base = { supported: true, permission: 'granted', serverEnabled: true, hasExisting: false };
+  it('syncs when permission is granted', () => {
+    expect(pushSyncPlan(base)).toBe('sync');
+  });
+  it('prompts when the user was never asked and no subscription exists', () => {
+    expect(pushSyncPlan({ ...base, permission: 'default' })).toBe('prompt');
+  });
+  it('syncs an existing subscription even when the shell reads permission as default (TWA)', () => {
+    expect(pushSyncPlan({ ...base, permission: 'default', hasExisting: true })).toBe('sync');
+  });
+  it('respects a real denial even with a leftover subscription', () => {
+    expect(pushSyncPlan({ ...base, permission: 'denied', hasExisting: true })).toBe('denied');
+  });
+  it('reports unsupported and disabled states', () => {
+    expect(pushSyncPlan({ ...base, supported: false })).toBe('unsupported');
+    expect(pushSyncPlan({ ...base, serverEnabled: false })).toBe('disabled');
   });
 });

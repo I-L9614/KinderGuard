@@ -69,7 +69,7 @@ export const registerUser = async (req, res) => {
   const user = await User.create({ name, email, password, role: 'Admin' });
   user.adminId = user._id;
   await user.save();
-  res.status(201).json({ id: user._id, name: user.name, email: user.email, role: user.role, token: await issueTokensForUser(res, user) });
+  res.status(201).json({ id: user._id, name: user.name, email: user.email, role: user.role, ...(await issueTokensForUser(res, user, { exposeRefreshToken: req.body?.shell === 'android' })) });
 };
 
 export const createManagedUser = async (req, res) => {
@@ -156,7 +156,7 @@ export const loginUser = async (req, res) => {
     user.nameKey = nameKey(user.name);
     try { await user.save(); } catch (e) { /* a racing save set the same key */ logger.warn(`nameKey backfill skipped: ${e.message}`); }
   }
-  res.json({ id: user._id, name: user.name, email: user.email, role: user.role, token: await issueTokensForUser(res, user) });
+  res.json({ id: user._id, name: user.name, email: user.email, role: user.role, ...(await issueTokensForUser(res, user, { exposeRefreshToken: req.body?.shell === 'android' })) });
 };
 
 export const getCurrentUser = async (req, res) => {

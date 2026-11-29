@@ -52,6 +52,7 @@ const generateAccessToken = (user) => {
 export const refreshToken = async (req, res) => {
   const incoming = req.cookies?.refreshToken || req.body.refreshToken;
   if (!incoming) {
+    logger.info('refresh rejected: no token presented (cookie jar empty and no body token)');
     return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
   }
   // Hash lookup first; the plaintext fallback keeps sessions issued before
@@ -59,6 +60,7 @@ export const refreshToken = async (req, res) => {
   const tokenDoc = await RefreshToken.findOne({ tokenHash: hashToken(incoming) })
     || await RefreshToken.findOne({ token: incoming });
   if (!tokenDoc || tokenDoc.expiresAt < new Date()) {
+    logger.info('refresh rejected: token unknown to the server or expired');
     return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
   }
   // A revoked token presented again is either a race (two near-simultaneous
@@ -70,13 +72,17 @@ export const refreshToken = async (req, res) => {
   if (tokenDoc.revoked) {
     const revokedForMs = Date.now() - new Date(tokenDoc.updatedAt).getTime();
     if (revokedForMs > REUSE_GRACE_MS) {
+      logger.warn(`refresh replay past grace for user ${tokenDoc.user}: revoking all sessions`);
       await RefreshToken.updateMany({ user: tokenDoc.user, revoked: false }, { revoked: true });
+    } else {
+      logger.info(`refresh of just-rotated token within grace window for user ${tokenDoc.user}`);
     }
     return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
   }
 
   const user = await User.findById(tokenDoc.user);
   if (!user) {
+    logger.warn('refresh rejected: the token owner no longer exists');
     return res.status(401).json({ message: 'המשתמש אינו קיים עוד. התחברו מחדש.' });
   }
 
@@ -96,7 +102,13 @@ export const refreshToken = async (req, res) => {
   });
 
   const accessToken = generateAccessToken(user);
-  return res.json({ token: accessToken });
+  // The Android shell (TWA) identifies itself with a `shell: 'android'` body
+  // flag and also receives the rotated refresh token in the JSON (over HTTPS):
+  // it keeps its own copy so a wiped cookie jar does not force a re-login.
+  // Browser clients never get the token in a body - theirs stays httpOnly-only.
+  const out = { token: accessToken };
+  if (req.body?.shell === 'android') out.refreshToken = newRefresh.token;
+  return res.json(out);
 };
 
 // Step-up for sensitive actions (AI-triggered deletes, role changes, ...):
@@ -144,7 +156,7 @@ export const logout = async (req, res) => {
   return res.status(204).send();
 };
 
-export const issueTokensForUser = async (res, user) => {
+export const issueTokensForUser = async (res, user, opts = {}) => {
   const accessToken = generateAccessToken(user);
   const refreshDoc = await createRefreshToken(user._id);
   // set httpOnly cookie with secure attributes
@@ -155,7 +167,9 @@ export const issueTokensForUser = async (res, user) => {
     path: '/',
     maxAge: REFRESH_TOKEN_TTL_MS,
   });
-  return accessToken;
+  const out = { token: accessToken };
+  if (opts.exposeRefreshToken) out.refreshToken = refreshDoc.token;
+  return out;
 };
 
 export const getSessionsForUser = async (req, res) => {

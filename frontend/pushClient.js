@@ -32,18 +32,35 @@ export const registerServiceWorker = () => {
   return navigator.serviceWorker.register('service-worker.js').catch(() => null);
 };
 
+// The sync decision, kept pure for unit tests. A live push registration wins
+// over the permission read: the Android shell (TWA) can report 'default'
+// while a working subscription exists, and re-registering that subscription
+// with the server on every load is what keeps phone pushes alive.
+export const pushSyncPlan = ({ supported, permission, serverEnabled, hasExisting }) => {
+  if (!supported) return 'unsupported';
+  if (permission === 'denied') return 'denied';
+  if (!serverEnabled) return 'disabled';
+  if (!hasExisting && permission !== 'granted') return 'prompt';
+  return 'sync';
+};
+
 // Subscribes this device and registers it with the server. Silent when the
 // permission was already granted; never prompts by itself - prompting is the
 // banner's job, because a permission dialog without context gets denied.
 export const syncPushSubscription = async (api) => {
-  if (!pushSupported()) return { status: 'unsupported' };
-  if (Notification.permission === 'denied') return { status: 'denied' };
-  const key = await api('/api/push/key');
-  if (!key?.enabled) return { status: 'disabled' };
-  if (Notification.permission !== 'granted') return { status: 'prompt' };
-  const registration = await registerServiceWorker();
+  const supported = pushSupported();
+  const permission = supported ? Notification.permission : 'default';
+  let key = null;
+  if (supported && permission !== 'denied') key = await api('/api/push/key');
+  let existing = null;
+  let registration = null;
+  if (supported && permission !== 'denied' && key?.enabled) {
+    registration = await registerServiceWorker();
+    if (registration) existing = await registration.pushManager.getSubscription();
+  }
+  const plan = pushSyncPlan({ supported, permission, serverEnabled: Boolean(key?.enabled), hasExisting: Boolean(existing) });
+  if (plan !== 'sync') return { status: plan };
   if (!registration) return { status: 'unsupported' };
-  const existing = await registration.pushManager.getSubscription();
   const subscription = existing || await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(key.publicKey),

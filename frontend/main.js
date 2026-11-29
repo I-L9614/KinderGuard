@@ -31,7 +31,15 @@ const addMonthsClamped = (d, months) => { const out = new Date(d); const day = o
 // reaches the UI, and a read is never replayed under a different session.
 let sessionGen = 0;
 const staleError = () => { const e = new Error('הסשן הוחלף'); e.stale = true; e.status = 0; return e; };
-const endSession = () => { sessionGen++; renewing = null; state.user = null; state.token = null; };
+// The Android shell (TWA) keeps its own copy of the refresh token: its cookie
+// jar can lose the rotated cookie when the app is killed mid-refresh, and
+// without a copy every cold start forces a new login. Browser clients never
+// store it - their token stays inside the httpOnly cookie.
+const SHELL_REFRESH_KEY = 'kg_shell_refresh';
+const storedShellRefresh = () => { try { return localStorage.getItem(SHELL_REFRESH_KEY) || ''; } catch { return ''; } };
+const saveShellRefresh = (t) => { try { if (t) localStorage.setItem(SHELL_REFRESH_KEY, t); } catch { /* storage full/blocked */ } };
+const clearShellRefresh = () => { try { localStorage.removeItem(SHELL_REFRESH_KEY); } catch { /* ignore */ } };
+const endSession = () => { sessionGen++; renewing = null; state.user = null; state.token = null; clearShellRefresh(); };
 // One refresh at a time, shared by the 10-minute timer, loadApp, the online event and the 401 recovery in api():
 // refresh tokens rotate, so two overlapping refreshes must never race.
 let renewing = null;
@@ -42,9 +50,14 @@ const refreshSession = () => {
   if (authTransition) { const e = staleError(); return Promise.reject(e); }
   if (!renewing) {
     const gen = sessionGen;
-    const p = apiRequest('/api/auth/refresh', { method: 'POST' }, {}).then((r) => {
+    const shellStored = androidShell ? storedShellRefresh() : '';
+    const refreshOptions = androidShell
+      ? { method: 'POST', body: JSON.stringify({ shell: 'android', ...(shellStored ? { refreshToken: shellStored } : {}) }) }
+      : { method: 'POST' };
+    const p = apiRequest('/api/auth/refresh', refreshOptions, androidShell ? { 'Content-Type': 'application/json' } : {}).then((r) => {
       if (gen !== sessionGen) throw staleError();
       if (!r || !r.token) throw new Error('no token');
+      if (r.refreshToken) saveShellRefresh(r.refreshToken);
       const pinned = String(state.user?._id || state.user?.id || state.expectUserId || ''); const got = tokenUserId(r.token);
       if (pinned && got !== pinned) { const e = new Error('חשבון אחר'); e.mismatch = true; e.status = 0; throw e; } // never adopt another account's token
       state.token = r.token; return r.token;
@@ -187,7 +200,8 @@ const renderAuth = () => {
         sessionGen++; state.user = null; state.token = null; // new session: older work is now stale
         if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להיכנס שוב בעוד רגע.', 'danger'); return; }
         renewing = null;
-        result = await api(endpoint, { method: 'POST', body: JSON.stringify({ identifier: form.get('identifier'), password: form.get('password') }) });
+        result = await api(endpoint, { method: 'POST', body: JSON.stringify({ identifier: form.get('identifier'), password: form.get('password'), ...(androidShell ? { shell: 'android' } : {}) }) });
+        if (result.refreshToken) saveShellRefresh(result.refreshToken);
         state.token = result.token; state.expectUserId = String(result.id || '');
       } finally { authTransition = false; }
       await loadApp();
@@ -262,10 +276,17 @@ const runToasts = () => {
 // Silent sync after every data load: subscribes this device only when the
 // notification permission was already granted, so it never pops a dialog.
 let phonePushSynced = false;
+// True once this device holds a live push registration: keeps the enable
+// banner hidden even when the shell misreads the permission as 'default'.
+let phonePushActive = false;
 const syncPhonePush = async () => {
   if (phonePushSynced || !state.user) return;
   try {
     const result = await syncPushSubscription(api);
+    if (result.status === 'subscribed' && !phonePushActive) {
+      phonePushActive = true;
+      if (state.page === 'alerts' && state.user) render();
+    }
     if (result.status !== 'prompt') phonePushSynced = true;
   } catch { /* push sync must never break the app */ }
 };
@@ -275,7 +296,7 @@ const syncPhonePush = async () => {
 // decision was made (granted or denied) or when push is unavailable.
 let phonePushAvailable = false;
 const pushBannerHtml = () => {
-  if (!phonePushAvailable || !pushSupported() || Notification.permission !== 'default') return '';
+  if (!phonePushAvailable || phonePushActive || !pushSupported() || Notification.permission !== 'default') return '';
   return '<section class="panel push-banner"><div class="section-heading"><div><h3>התראות גם בטלפון</h3><p>אפשר לקבל את אותן התראות ישירות לטלפון הזה, גם כשהאתר סגור.</p></div><button class="primary small-btn" id="enablePhonePush" type="button">הפעלת התראות</button></div></section>';
 };
 const wirePushBanner = () => {
@@ -285,7 +306,7 @@ const wirePushBanner = () => {
     button.disabled = true;
     try {
       const result = await enablePhonePush(api);
-      if (result.status === 'subscribed') { phonePushSynced = true; toast('ההתראות בטלפון הופעלו', 'success'); }
+      if (result.status === 'subscribed') { phonePushSynced = true; phonePushActive = true; toast('ההתראות בטלפון הופעלו', 'success'); }
       else if (result.status === 'denied') toast('ההתראות חסומות בדפדפן. אפשר לאפשר אותן בהגדרות האתר בטלפון.', 'danger');
       else if (result.status === 'disabled') toast('התראות לטלפון אינן מופעלות עדיין בשרת', 'danger');
       else toast('ההתראות לא נתמכות במכשיר הזה', 'danger');
@@ -1538,7 +1559,11 @@ const renderSettings = async () => {
   collapseList(document.getElementById('userList'), { itemSelector: '.settings-type', limit: LIST_LIMITS.row, key: 'users' });
   document.getElementById('testToasts').onclick = runNotificationSelfTest;
   document.getElementById('testPhonePush').onclick = async () => {
-    try { const r = await api('/api/push/test', { method: 'POST' }); toast(r.sent ? 'התראת הבדיקה נשלחה לטלפון' : 'השליחה התקבלה אבל לא נמסרה - נסו שוב', r.sent ? 'success' : 'danger'); }
+    try {
+      const r = await api('/api/push/test', { method: 'POST' });
+      if (r.sent) toast(r.attempted > r.sent ? `התראת הבדיקה נשלחה ל-${r.sent} מתוך ${r.attempted} מכשירים רשומים` : 'התראת הבדיקה נשלחה לטלפון', 'success');
+      else toast('יש רישום פעיל להתראות אבל המשלוח נכשל. כבו והפעילו מחדש את ההתראות בטלפון.', 'danger');
+    }
     catch (error) { toast(error.message, 'danger'); }
   };
   document.getElementById('newType').onclick = () => licenseTypeForm();

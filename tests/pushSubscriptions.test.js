@@ -82,4 +82,12 @@ describe('push subscriptions', () => {
     const login = await request(app).post('/api/users/login').send({ email, password: PASSWORD }).expect(200);
     await request(app).post('/api/push/test').set('Authorization', `Bearer ${login.body.token}`).expect(404);
   });
+
+  it('reports the registered device count for the caller only', async () => {
+    const before = await request(app).get('/api/push/subscriptions/count').set('Authorization', `Bearer ${adminToken}`).expect(200);
+    await request(app).post('/api/push/subscriptions').set('Authorization', `Bearer ${adminToken}`).send(subscription(9)).expect(201);
+    const after = await request(app).get('/api/push/subscriptions/count').set('Authorization', `Bearer ${adminToken}`).expect(200);
+    expect(after.body.count).toBe(before.body.count + 1);
+    await request(app).get('/api/push/subscriptions/count').expect(401);
+  });
 });

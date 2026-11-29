@@ -60,5 +60,13 @@ export const testPush = async (req, res) => {
     tag: `test:${req.user._id}:${Date.now()}`,
   });
   if (!result.attempted) return res.status(404).json({ message: 'למשתמש הזה אין מכשיר רשום להתראות. הפעילו קודם התראות בטלפון.' });
-  res.json({ ok: true, sent: result.sent });
+  res.json({ ok: true, sent: result.sent, attempted: result.attempted });
+};
+
+// How many devices this user currently has registered. Diagnostic surface for
+// "the test said sent but nothing arrived": stale/duplicate registrations
+// (e.g. a PWA install next to the Android app) show up here.
+export const getPushSubscriptionCount = async (req, res) => {
+  const count = await PushSubscription.countDocuments({ userId: req.user._id });
+  res.json({ count });
 };
