@@ -12,8 +12,13 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(data.title || 'KinderGuard', {
     body: data.body || '',
     icon: 'icon-192.png',
-    badge: 'icon-192.png',
+    // Monochrome badge: this is the small icon Android puts in the status bar.
+    badge: 'icon-badge-96.png',
+    // The server tags each push with its topic (topic:licenses / topic:rent /
+    // topic:tasks / topic:alerts), so a new alert REPLACES the previous one of
+    // the same topic instead of stacking; renotify keeps the replacement loud.
     tag: data.tag || 'kinderguard',
+    renotify: true,
     dir: 'rtl',
     lang: 'he',
     data: { url: data.url || '/' },

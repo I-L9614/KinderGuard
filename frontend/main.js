@@ -7,7 +7,7 @@ import { monthLimits, shiftYm, monthBounds, paymentGroup, GROUP_LABEL, GROUP_ORD
 import { parseTypePeriod, addPeriod } from './expiryAutofill.js';
 import { israelToday, israelParts, calendarDay } from './israelTime.js';
 import { SEEN_KEY, SESSION_KEY, popupWindowOpen, planNativeToasts, dueTaskAlertItems, taskDeadlineArrived, resolveAlertTarget, alertToastPayload, summaryToastPayload, testToastPayloads } from './nativeNotify.js';
-import { pushSupported, syncPushSubscription, enablePhonePush, androidShellInfo, shellUpdateAvailable, registerServiceWorker } from './pushClient.js';
+import { pushSupported, syncPushSubscription, enablePhonePush, androidShellInfo, shellUpdateAvailable, registerServiceWorker, clearTopicNotifications } from './pushClient.js';
 
 const app = document.getElementById('app');
 installApprovalMenus();
@@ -643,7 +643,7 @@ const renderAi = (pending = false) => {
   if ((phone ? (keep.focus || (aiKeepFocus && !pending)) : !pending) && !box.disabled) { box.focus({ preventScroll: true }); box.setSelectionRange(box.value.length, box.value.length); aiKeepFocus = false; setKb(true); } else setKb(false);
   aiFitFn();
 };
-const render = () => { if (state.page !== 'ai') document.body.classList.remove('ai-kb'); resetScrollOnViewChange(); renderHeader(); if (state.page === 'alerts') return renderAlerts(); if (state.page === 'tasks') return renderTasks(); if (state.page === 'rent') return renderRent(); if (state.page === 'ai' && state.user.aiEnabled) return renderAi(); if (state.page === 'settings') return renderSettings(); if (state.page === 'report') return renderReport(); if (state.branchId) return renderBranch(); return renderBranches(); };
+const render = () => { if (state.page !== 'ai') document.body.classList.remove('ai-kb'); resetScrollOnViewChange(); renderHeader(); clearTopicNotifications(state.page); if (state.page === 'alerts') return renderAlerts(); if (state.page === 'tasks') return renderTasks(); if (state.page === 'rent') return renderRent(); if (state.page === 'ai' && state.user.aiEnabled) return renderAi(); if (state.page === 'settings') return renderSettings(); if (state.page === 'report') return renderReport(); if (state.branchId) return renderBranch(); return renderBranches(); };
 
 // Completeness of a daycare branch = the approvals it should hold (every
 // active type defined for all branches plus types defined for this branch)

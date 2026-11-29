@@ -69,6 +69,28 @@ export const syncPushSubscription = async (api) => {
   return { status: 'subscribed' };
 };
 
+// Which tray-notification topics each app screen answers. Opening the screen
+// means the alerts were seen, so their tray entries close even untapped.
+export const clearTopicsForPage = (page) => ({
+  alerts: ['licenses', 'rent', 'alerts'],
+  tasks: ['tasks'],
+}[page] || []);
+
+// Closes this app's status-bar notifications for the topics of the given
+// screen. Silent no-op anywhere the Notifications API is unavailable.
+export const clearTopicNotifications = async (page) => {
+  const topics = clearTopicsForPage(page);
+  if (!topics.length || !('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration?.getNotifications) return;
+    const open = await registration.getNotifications();
+    for (const notification of open) {
+      if (topics.some((topic) => notification.tag === `topic:${topic}`)) notification.close();
+    }
+  } catch { /* tray cleanup must never break the app */ }
+};
+
 // The banner's enable button: this is the moment the user asked, so here we
 // do request the permission.
 export const enablePhonePush = async (api) => {

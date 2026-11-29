@@ -87,6 +87,7 @@ describe('dispatchDuePushes - account alerts (license/rent)', () => {
     expect(calls.map((c) => c.endpoint).sort()).toEqual([`https://push.example.com/${admin._id}-1`, `https://push.example.com/${admin._id}-2`, `https://push.example.com/${coManager._id}-1`].sort());
     expect(calls[0].payload.title).toContain('שבוע');
     expect(calls[0].payload.url).toBe('/?page=alerts');
+    expect(calls[0].payload.tag).toBe('topic:licenses'); // per-topic tray collapse
     const second = await dispatchDuePushes({ now: AFTER_11, send });
     expect(second.accountPushed).toBe(0);
     expect(calls).toHaveLength(3);
@@ -103,6 +104,7 @@ describe('dispatchDuePushes - account alerts (license/rent)', () => {
     expect(result.accountPushed).toBe(3);
     expect(calls).toHaveLength(1);
     expect(calls[0].payload.body).toContain('3 התראות');
+    expect(calls[0].payload.tag).toBe('topic:alerts');
   });
 
   it('ignores handled alerts and retired week-before rent reminders', async () => {
@@ -138,6 +140,7 @@ describe('dispatchDuePushes - task reminders (personal)', () => {
     expect(calls[0].endpoint).toBe(`https://push.example.com/${manager._id}-1`);
     expect(calls[0].payload.title).toContain('חצי שעה');
     expect(calls[0].payload.url).toBe('/?page=tasks');
+    expect(calls[0].payload.tag).toBe('topic:tasks');
   });
 
   it('holds a day-based task deadline until 11:00 and pushes it once', async () => {

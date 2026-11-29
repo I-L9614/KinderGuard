@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { urlBase64ToUint8Array, androidShellInfo, shellUpdateAvailable, pushSyncPlan } from '../frontend/pushClient.js';
+import { urlBase64ToUint8Array, androidShellInfo, shellUpdateAvailable, pushSyncPlan, clearTopicsForPage } from '../frontend/pushClient.js';
 
 describe('urlBase64ToUint8Array', () => {
   it('decodes a base64url VAPID key into bytes', () => {
@@ -29,6 +29,19 @@ describe('shellUpdateAvailable', () => {
     expect(shellUpdateAvailable(2, 2)).toBe(false);
     expect(shellUpdateAvailable(3, 2)).toBe(false);
     expect(shellUpdateAvailable(0, Number('x'))).toBe(false);
+  });
+});
+
+describe('clearTopicsForPage', () => {
+  it('clears the alert topics when the alerts screen opens', () => {
+    expect(clearTopicsForPage('alerts')).toEqual(['licenses', 'rent', 'alerts']);
+  });
+  it('clears task notifications when the tasks screen opens', () => {
+    expect(clearTopicsForPage('tasks')).toEqual(['tasks']);
+  });
+  it('clears nothing on unrelated screens', () => {
+    expect(clearTopicsForPage('branches')).toEqual([]);
+    expect(clearTopicsForPage('settings')).toEqual([]);
   });
 });
 

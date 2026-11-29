@@ -70,13 +70,16 @@ const dispatchAccountAlerts = async (now, send) => {
     if (!audience.length) continue;
     // Several new alerts at once (typical on the first run after enabling
     // push) collapse into one summary instead of a burst of banners.
+    // The tag is per TOPIC, not per item: the phone replaces the previous
+    // notification of the same topic instead of stacking them, and the app
+    // clears a topic's tray entry when its screen is opened.
     let payload;
     if (group.length === 1) {
       const p = alertToastPayload(group[0].item, HELPERS);
-      payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: group[0].key };
+      payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: group[0].item.kind === 'Rent' ? 'topic:rent' : 'topic:licenses' };
     } else {
       const p = summaryToastPayload(group.length);
-      payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: `summary:${adminId}:${group.length}` };
+      payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: 'topic:alerts' };
     }
     await pushToUsers(audience, payload, send);
     await markDispatched(group.map((x) => x.key), 'account');
@@ -107,7 +110,7 @@ const dispatchTaskAlerts = async (now, send) => {
     const fresh = allowed.filter((item, i) => !done.has(keys[i]));
     for (const item of fresh) {
       const p = alertToastPayload(item, HELPERS);
-      await pushToUsers([userId], { title: p.title, body: p.body, url: TASKS_URL, tag: `task:${item._id}:${userId}` }, send);
+      await pushToUsers([userId], { title: p.title, body: p.body, url: TASKS_URL, tag: 'topic:tasks' }, send);
       pushed += 1;
     }
     await markDispatched(fresh.map((item) => `task:${item._id}:${userId}`), 'task');
