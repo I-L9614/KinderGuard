@@ -3,7 +3,8 @@
 // Usage: ANTHROPIC_API_KEY_FILE=/path node scripts/aiPhrasingTest.mjs [--models haiku,sonnet] [--only new]
 import { readFileSync } from 'fs';
 import { reportSystem, parseReportChoice } from '../src/ai/reportReads.js';
-import { withHistory } from '../src/ai/withHistory.js';
+import { freeReportSystem, parseFreeSpec } from '../src/ai/freeReport.js';
+import { withHistory, userWords } from '../src/ai/withHistory.js';
 
 // The pre-fix picker prompt (no date, no aggregation descriptions, no history note), for before/after evidence.
 const OLD_SYSTEM = (() => {
@@ -48,6 +49,19 @@ const CASES = [
   { name: 'recent notifications (his case)', prompt: 'אילו התראות הגיעו לאחרונה?', expect: { report: 'notifications_open' } },
   { name: 'overdue tasks', prompt: 'אילו משימות שלי באיחור?', expect: { report: 'tasks_overdue' } },
   { name: 'not a report', prompt: 'מה מזג האוויר מחר?', expect: { report: null } },
+];
+
+// Free-form cases: the production flow is picker FIRST, and only a picker miss builds a validated plan.
+// expectFree fields are checked loosely (entity always; from/to only where the Hebrew fixes the dates).
+const FREE_CASES = [
+  { name: 'free range mar-may', prompt: 'כמה שילמנו על שכירות ממרץ עד סוף מאי?', expectFree: { entity: 'rent_payments', from: '2026-03-01', to: '2026-05-31' } },
+  { name: 'range grouped by authority', prompt: 'תן לי סך שכירות לפי רשות, מינואר עד יוני השנה', expectFree: { entity: 'rent_payments', groupBy: 'authority', from: '2026-01-01', to: '2026-06-30' } },
+  { name: 'missing BOTH types (his case)', prompt: 'אילו מעונות חסרים להם גם בודק חשמל 5 שנתי וגם חשמלאי מוסמך שנתי?', expectFree: { entity: 'licenses_missing', intersect: true, typesInclude: ['בודק חשמל 5 שנתי', 'חשמלאי מוסמך שנתי'] } },
+  { name: 'vague rent -> clarify', prompt: 'דוח שכירות', expectClarify: true },
+  { name: 'handed not cleared, any range', prompt: "כמה צ'קים נמסרו ועוד לא נפרעו?", expectFree: { entity: 'rent_payments', status: 'Handed' }, pickerAlt: [{ report: 'rent_month', monthOffset: 0 }, { report: 'rent_overdue' }] },
+  { name: 'per-month breakdown 2025', prompt: 'סכום שכירות לפי חודש לשנת 2025', expectFree: { entity: 'rent_payments', groupBy: 'month', from: '2025-01-01', to: '2025-12-31' } },
+  { name: 'follow-up re-group', prompt: 'ועכשיו אותו דבר מפורט לפי חודש', history: [{ role: 'user', text: 'כמה שילמנו ממרץ עד מאי?' }, { role: 'assistant', text: '12 תשלומים · סכום כולל ₪98,000' }], expectFree: { entity: 'rent_payments', groupBy: 'month', from: '2026-03-01', to: '2026-05-31' } },
+  { name: 'single missing type stays ready', prompt: 'אילו סניפים חסרים להם תברואן שנתי?', expectReady: { report: 'licenses_missing' } },
 ];
 
 const MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5' };
@@ -107,3 +121,44 @@ for (const cfg of configs) {
 }
 console.log('=== summary ===');
 for (const [k, v] of Object.entries(totals)) console.log(`${k}: ${v.pass}/${CASES.length} correct, ~$${v.cost.toFixed(4)} total, ~$${(v.cost / CASES.length).toFixed(5)}/request, avg ${v.avgMs}ms`);
+
+// Free-form matrix: picker first (production order); a miss falls through to the plan builder.
+const freeOk = (plan, e) => plan?.spec && plan.spec.entity === e.entity
+  && (e.groupBy === undefined || plan.spec.groupBy === e.groupBy)
+  && (e.status === undefined || plan.spec.status === e.status)
+  && (e.intersect === undefined || plan.spec.intersect === e.intersect)
+  && (e.from === undefined || plan.spec.from === e.from)
+  && (e.to === undefined || plan.spec.to === e.to)
+  && ((e.typesInclude || []).every((t) => (plan.spec.types || []).includes(t)));
+console.log('\n=== free-form flow (per config, picker then plan) ===');
+for (const cfg of configs.filter((c) => c.label.startsWith('new-'))) {
+  let pass = 0; let cost = 0; let msSum = 0;
+  console.log(`--- ${cfg.label} ---`);
+  for (const c of FREE_CASES) {
+    const trace = userWords(c.history, c.prompt);
+    let row;
+    try {
+      const r1 = await ask(cfg.model, reportSystem(), withHistory(c.history, c.prompt));
+      cost += money(r1.usage, cfg.model); msSum += r1.ms;
+      const choice = parseReportChoice(r1.text, ADMIN);
+      if (c.expectReady) {
+        const good = !!choice && choice.report === c.expectReady.report;
+        pass += good ? 1 : 0;
+        row = `${good ? 'PASS' : 'FAIL'} ${c.name} -> ready ${choice ? choice.report : 'null'}`;
+      } else if (choice && !(c.pickerAlt || []).some((e) => choice.report === e.report)) {
+        row = `FAIL ${c.name} -> stayed on ready path: ${choice.report}`;
+      } else if (choice) {
+        pass += 1; row = `PASS ${c.name} -> ready ${choice.report} (accepted alternative)`;
+      } else {
+        const r2 = await ask(cfg.model, freeReportSystem(), withHistory(c.history, c.prompt));
+        cost += money(r2.usage, cfg.model); msSum += r2.ms;
+        const plan = parseFreeSpec(r2.text, ADMIN, trace);
+        const good = c.expectClarify ? !!plan?.clarify : freeOk(plan, c.expectFree);
+        pass += good ? 1 : 0;
+        row = `${good ? 'PASS' : 'FAIL'} ${c.name} -> ${plan?.clarify ? `clarify: ${plan.clarify.slice(0, 40)}` : plan?.spec ? JSON.stringify(plan.spec).slice(0, 120) : plan?.untraced ? 'untraced' : 'null'}`;
+      }
+    } catch (e) { row = `ERR  ${c.name} -> ${e.message}`; }
+    console.log(row);
+  }
+  console.log(`${cfg.label} free-form: ${pass}/${FREE_CASES.length} correct, ~$${cost.toFixed(4)} total, avg ${Math.round(msSum / FREE_CASES.length)}ms per case\n`);
+}
