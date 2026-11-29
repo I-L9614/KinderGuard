@@ -98,17 +98,20 @@ describe('rent open-payment lists split', () => {
     expect(rows[1].dataset.paymentId).toBe('o2');
   });
 
-  it('upcoming panel holds only today..+30 days and is capped at 7 with show-all', async () => {
-    const panel = document.getElementById('rentUpcomingPanel');
-    expect(panel).not.toBeNull();
-    expect(panel.querySelectorAll('[data-payment-id]').length).toBe(7);
-    const more = document.querySelector('[data-rent-more="rentShowAllUpcoming"]');
-    expect(more).not.toBeNull();
-    expect(more.textContent).toBe('הצג הכול (עוד 2)');
-    more.click();
-    await flush();
-    expect(document.querySelectorAll('#rentUpcomingPanel [data-payment-id]').length).toBe(9);
-    expect(document.querySelector('[data-rent-more="rentShowAllUpcoming"]').textContent).toBe('הצג פחות');
+  it('month panel: current month by default, previous months back to 3, not-handled highlighted, older months not reachable', async () => {
+    const panel = () => document.getElementById('rentUpcomingPanel');
+    expect(panel()).not.toBeNull();
+    expect(panel().querySelector('[data-rent-month="prev"]').disabled).toBe(false);
+    expect(panel().querySelector('[data-rent-month="today"]')).toBeNull(); // already on the current month
+    // o1 is 40 days back and still open: walk back to its month and see it highlighted as not handled
+    const now = new Date(); const then = new Date(Date.now() - 40 * 86400000);
+    const steps = (now.getUTCFullYear() - then.getUTCFullYear()) * 12 + now.getUTCMonth() - then.getUTCMonth();
+    for (let i = 0; i < steps; i++) { panel().querySelector('[data-rent-month="prev"]').click(); await flush(); }
+    expect(panel().querySelector('.rent-unhandled [data-payment-id="o1"]')).not.toBeNull();
+    for (let i = steps; i < 3; i++) { panel().querySelector('[data-rent-month="prev"]').click(); await flush(); }
+    expect(panel().querySelector('[data-rent-month="prev"]').disabled).toBe(true); // 3 months back is the limit
+    panel().querySelector('[data-rent-month="today"]').click(); await flush();
+    expect(panel().querySelector('[data-rent-month="today"]')).toBeNull();
   });
 
   it('overdue list of 2 shows no show-all button, and the upcoming card counts only true upcoming', () => {

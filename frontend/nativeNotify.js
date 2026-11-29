@@ -91,7 +91,7 @@ export const alertToastPayload = (item, { typeName, branchName, date, money }) =
   if (item.kind === 'Task') return { title: 'KinderGuard · הגיע מועד משימה', body: `${item.title} · מועד יעד ${date(item.dueDate)}${item.dueTime ? ` ${item.dueTime}` : ''}`, target: { id: item._id, kind: 'Task' } };
   if (item.kind === 'TaskReminder') return { title: item.minutes === 30 ? 'KinderGuard · משימה בעוד חצי שעה' : 'KinderGuard · משימה בעוד שעה', body: `${item.title} · היום ב־${item.dueTime}`, target: { id: item._id, kind: 'TaskReminder' } };
   if (item.kind === 'Rent') {
-    const isSeries = item.rentTrigger === 'month_before_series_end';
+    const isSeries = ['month_before_series_end', 'week_before_series_end', 'series_end_day'].includes(item.rentTrigger);
     const name = item.branchName || branchName(item.branchId);
     return {
       title: isSeries ? "KinderGuard · סדרת צ'קים מסתיימת" : 'KinderGuard · תשלום שכירות קרוב',

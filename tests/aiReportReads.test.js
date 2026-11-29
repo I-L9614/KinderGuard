@@ -230,6 +230,46 @@ describe('POST /api/ai/reports/ask', () => {
     expect(ex.count).toBe(2); expect(ex.capped).toBe(false);
   });
 
+  it('licenses_missing: an ambiguous type asks which one, and the next message (a name, or all of them) answers without the model', async () => {
+    const L = (await import('../src/models/License.js')).default; const LT = (await import('../src/models/LicenseType.js')).default; const B = (await import('../src/models/Branch.js')).default;
+    const { u, t } = await mk({ aiEnabled: true });
+    const b1 = await B.create({ adminId: u._id, name: 'א1' }); const b2 = await B.create({ adminId: u._id, name: 'א2' });
+    const e5 = await LT.create({ adminId: u._id, name: 'בודק חשמל 5 שנתי' }); const s5 = await LT.create({ adminId: u._id, name: 'סככות 5 שנתי' }); await LT.create({ adminId: u._id, name: 'כיבוי אש שנתי' });
+    await L.create({ branchId: b1._id, licenseTypeId: e5._id, issueDate: new Date('2026-01-01'), expiryDate: new Date('2030-01-01'), createdBy: u._id });
+    const post = async (b) => (await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${t}`).send(b).expect(200)).body;
+    ask.mockClear(); ask.mockResolvedValueOnce({ text: JSON.stringify({ report: 'licenses_missing', type: '5 שנתי' }), costUsd: 0 });
+    const q = await post({ prompt: 'תוציא דוח סניפים שחסר להם 5 שנתי' });
+    expect(q.report).toBe(null); expect(q.message).toContain('למה הכוונה'); expect(q.clarify.options.sort()).toEqual(['בודק חשמל 5 שנתי', 'סככות 5 שנתי']); expect(q.clarify.base.report).toBe('licenses_missing');
+    const calls = ask.mock.calls.length;
+    const one = await post({ prompt: 'בודק חשמל', clarify: q.clarify });
+    expect(one.rows.map((x) => `${x.branch}:${x.type}`)).toEqual(['א2:בודק חשמל 5 שנתי']); expect(ask.mock.calls.length).toBe(calls);
+    const all = await post({ prompt: 'כולם', clarify: q.clarify });
+    expect(all.rows.map((x) => `${x.branch}:${x.type}`)).toEqual(['א2:בודק חשמל 5 שנתי', 'א1:סככות 5 שנתי', 'א2:סככות 5 שנתי']); expect(all.exportParams.types.length).toBe(2); expect(ask.mock.calls.length).toBe(calls);
+    const ex = (await request(app).post('/api/ai/reports/export-licenses').set('Authorization', `Bearer ${t}`).send({ report: 'licenses_missing', types: all.exportParams.types }).expect(200)).body; expect(ex.count).toBe(3);
+    // an unrelated reply is a fresh request (model is asked), and a forged option name is refused
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ report: null }), costUsd: 0 }); await post({ prompt: 'מה מזג האוויר', clarify: q.clarify }); expect(ask.mock.calls.length).toBe(calls + 1);
+    const forged = await post({ prompt: 'כולם', clarify: { base: q.clarify.base, options: ['לא קיים'] } }); expect(forged.report).toBe(null); expect(forged.message).toContain('לא נמצא סוג אישור');
+  });
+
+  it('rent_month: one calendar month across branches, not-handled first, 3 months back only, admin only, own account only', async () => {
+    const RP = (await import('../src/models/RentPayment.js')).default; const { israelToday } = await import('../src/utils/israelTime.js');
+    const { shiftYm, ymOf } = await import('../src/utils/rentMonth.js');
+    const { u, t } = await mk({ aiEnabled: true }); const o = await mk({ aiEnabled: true });
+    const oid = new mongoose.Types.ObjectId(); const cur = ymOf(israelToday());
+    const at = (ym, d) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+    const row = (adminId, ym, d, over) => RP.create({ adminId, agreementId: new mongoose.Types.ObjectId(), branchId: new mongoose.Types.ObjectId(), authorityId: oid, branchName: 'ב' + d, authorityName: 'עירייה', dueDate: at(ym, d), amount: 1000, method: 'cheque', ...over });
+    const prev = shiftYm(cur, -1); const old = shiftYm(cur, -4);
+    await row(u._id, prev, 20, { status: 'Cleared' }); await row(u._id, prev, 5, { status: 'Pending' }); await row(u._id, prev, 8, { status: 'Handed' }); await row(u._id, prev, 9, { status: 'Cancelled' }); await row(o.u._id, prev, 7, { status: 'Pending' }); await row(u._id, old, 3, { status: 'Pending' });
+    const go = async (choice, tok = t) => { ask.mockResolvedValueOnce({ text: JSON.stringify(choice), costUsd: 0 }); return (await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${tok}`).send({ prompt: 'תשלומי שכירות של החודש שעבר' }).expect(200)).body; };
+    const r = await go({ report: 'rent_month', monthOffset: -1 });
+    expect(r.rows.map((x) => `${x.state}:${x.branch}`)).toEqual(['לא טופל:ב5', 'לא טופל:ב8', 'טופל:ב20']);
+    expect(r.note).toContain('לא טופלו: 2'); expect(r.note).toContain('טופלו: 1'); expect(JSON.stringify(r)).not.toContain('ב7');
+    expect((await go({ report: 'rent_month', monthOffset: -4 })).message).toContain('3 חודשים אחורה');
+    expect((await go({ report: 'rent_month', monthOffset: 30 })).message).toContain('קדימה');
+    expect((await go({ report: 'rent_month' })).report).toBe('rent_month');
+    const m = await mk({ aiEnabled: true, role: 'Manager', adminId: u._id }); expect((await go({ report: 'rent_month' }, m.t)).report).toBe(null);
+  });
+
   it('licenses_chain: follows replacedBy from the current license, labels unlinked rows apart, needs one branch and one type in the request, own account only', async () => {
     const L = (await import('../src/models/License.js')).default; const LT = (await import('../src/models/LicenseType.js')).default; const B = (await import('../src/models/Branch.js')).default;
     const { u, t } = await mk({ aiEnabled: true }); const o = await mk({ aiEnabled: true });

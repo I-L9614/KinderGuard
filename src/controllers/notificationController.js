@@ -39,7 +39,7 @@ export const listNotifications = async (req, res) => {
   const items = await Notification.find(filter).sort({ createdAt: -1 }).populate('branchId', 'name').populate({ path: 'licenseId', populate: { path: 'licenseTypeId', select: 'name' } });
   // Rent reminders share this inbox; they carry kind: 'Rent' so the frontend
   // renders and routes them differently from license alerts.
-  const rentItems = await RentReminder.find(filter).populate('branchId', 'name');
+  const rentItems = await RentReminder.find({ ...filter, rentTrigger: { $ne: 'week_before_due' } }).populate('branchId', 'name');
   const merged = [
     ...items.map((item) => ({ ...item.toObject(), kind: 'License' })),
     ...rentItems.map((item) => ({ ...item.toObject(), kind: 'Rent' })),

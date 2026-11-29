@@ -41,6 +41,12 @@ beforeAll(async () => {
 
 afterAll(async () => { await mongoose.disconnect(); if (mongoServer) await mongoServer.stop(); });
 
+// The per-payment week-before reminder is retired (never created now). Old rows may still exist in a DB, so tests seed them the way the
+// old generator did to keep covering how they resolve/reopen and that they stay hidden.
+const seedLegacyReminders = async () => {
+  const soon = await RentPayment.find({ status: { $in: ['Pending', 'Handed'] }, dueDate: { $lte: new Date(Date.now() + 7 * 864e5), $gte: new Date(Date.now() - 864e5) } });
+  for (const p of soon) await RentReminder.updateOne({ rentPaymentId: p._id, rentTrigger: 'week_before_due' }, { $setOnInsert: { adminId: p.adminId, branchId: p.branchId, branchName: p.branchName, rentAgreementId: p.agreementId, rentPaymentId: p._id, rentTrigger: 'week_before_due', dueDate: p.dueDate, amount: p.amount, method: p.method, status: 'Open' } }, { upsert: true });
+};
 describe('Rent module', () => {
   it('creates an agreement, defaults annual to monthly x12 and materializes the monthly schedule', async () => {
     const res = await request(app).post('/api/rent/agreements').set(auth()).send({
@@ -308,21 +314,16 @@ describe('Rent module', () => {
     await Branch.updateOne({ _id: branchId }, { $set: { deleting: false } });
   });
 
-  it('generates a week-before reminder only within 7 days, and resolves it when the payment clears', async () => {
+  it('no per-payment reminder is created any more; an old one stays hidden from the inbox and still resolves when the payment clears', async () => {
     const agreement = await RentAgreement.findOne({ branchId, frequency: 'monthly' });
     await generateDueRentReminders();
-    // First due date is 5 days out -> reminder exists; a payment 40 days out has none.
     const payment = await RentPayment.findOne({ agreementId: agreement._id }).sort({ dueDate: 1 });
+    expect(await RentReminder.countDocuments({ rentPaymentId: { $ne: null } })).toBe(0); // first payment is 5 days out: formerly got a reminder
+    await seedLegacyReminders();
     const reminder = await RentReminder.findOne({ rentPaymentId: payment._id, rentTrigger: 'week_before_due' });
-    expect(reminder).not.toBeNull();
     expect(reminder.status).toBe('Open');
-    expect(reminder.amount).toBe(4800);
-    const later = await RentPayment.findOne({ agreementId: agreement._id }).sort({ dueDate: -1 });
-    expect(await RentReminder.findOne({ rentPaymentId: later._id })).toBeNull();
-    // The merged inbox exposes it as kind: 'Rent'.
     const inbox = await request(app).get('/api/notifications').set(auth()).expect(200);
-    const inInbox = inbox.body.find((n) => n.kind === 'Rent' && String(n.rentPaymentId) === String(payment._id));
-    expect(inInbox).toBeTruthy();
+    expect(inbox.body.some((n) => n.kind === 'Rent' && String(n.rentPaymentId) === String(payment._id))).toBe(false);
     await request(app).post(`/api/rent/payments/${payment._id}/cleared`).set(auth()).expect(200);
     const after = await RentReminder.findById(reminder._id);
     expect(after.status).toBe('Resolved');
@@ -343,6 +344,21 @@ describe('Rent module', () => {
     const handed = await RentPayment.findById(chequePayment._id);
     expect(handed.status).toBe('Handed');
     expect(handed.paidAt).not.toBeNull();
+  });
+
+  it('series-end alerts follow the license stages: 30 days, 7 days, the day itself (latest stage only, one per stage)', async () => {
+    const mkSeries = async (daysOut) => (await request(app).post('/api/rent/agreements').set(auth()).send({
+      branchId, authorityId, monthlyAmount: 6300, frequency: 'monthly', paymentMethod: 'cheque', firstDueDate: daysFromNow(15),
+      chequeSeries: { depositedCount: 12, seriesEndDate: daysFromNow(daysOut) },
+    }).expect(201)).body;
+    const a30 = await mkSeries(25); const a7 = await mkSeries(5); const a0 = await mkSeries(0);
+    await generateDueRentReminders(); await generateDueRentReminders();
+    const trig = async (a) => (await RentReminder.find({ rentAgreementId: a._id, status: 'Open' })).map((r) => r.rentTrigger);
+    expect(await trig(a30)).toEqual(['month_before_series_end']);
+    expect(await trig(a7)).toEqual(['week_before_series_end']);
+    expect(await trig(a0)).toEqual(['series_end_day']);
+    const inbox = (await request(app).get('/api/notifications').set(auth()).expect(200)).body.filter((n) => n.kind === 'Rent');
+    expect(inbox.map((n) => n.rentTrigger).sort()).toEqual(expect.arrayContaining(['month_before_series_end', 'week_before_series_end', 'series_end_day']));
   });
 
   it('reminds one month before a deposited cheque series ends, and re-arms for a renewed series', async () => {
@@ -512,6 +528,7 @@ describe('Rent grouped payments, annual frequency and actual-paid reporting', ()
   it('cheque group: handed then cleared propagates to allocations and resolves reminders', async () => {
     const group = await request(app).get('/api/rent/payment-groups').set(auth()).expect(200);
     const g = group.body.find((x) => x.totalAmount === 14400);
+    await seedLegacyReminders();
     await generateDueRentReminders();
     const openBefore = await RentReminder.countDocuments({ status: 'Open' });
     expect(openBefore).toBeGreaterThan(0);
@@ -555,6 +572,7 @@ describe('Rent grouped payments, annual frequency and actual-paid reporting', ()
     const g2 = await request(app).post('/api/rent/payment-groups').set(auth()).send({
       authorityId, method: 'cheque', dueDate: daysFromNow(33), paymentIds: [pendingOne._id],
     }).expect(201);
+    await seedLegacyReminders();
     await generateDueRentReminders();
     const handedReminder = await RentReminder.findOne({ rentPaymentId: handedOne._id, status: 'Open' });
     expect(handedReminder).not.toBeNull();
@@ -776,6 +794,7 @@ describe('Rent status reversal (records-only, audited)', () => {
       branchId, authorityId, monthlyAmount: 1500, frequency: 'monthly', paymentMethod: 'transfer', firstDueDate: daysFromNow(4),
     }).expect(201);
     const pay = await RentPayment.findOne({ agreementId: ag.body._id, status: 'Pending' });
+    await seedLegacyReminders();
     await generateDueRentReminders();
     await request(app).post(`/api/rent/payments/${pay._id}/cleared`).set(auth()).expect(200);
     expect((await RentReminder.findOne({ rentPaymentId: pay._id })).status).toBe('Resolved');

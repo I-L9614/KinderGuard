@@ -19,7 +19,7 @@ const MAX_ACTIONS = 20;
 const SYSTEM = 'אתה עוזר בניהול התראות ב-KinderGuard. קיבלת רשימת התראות. החזר JSON בלבד: {"summary":"...","actions":[{"type":"set_notification_status","notificationId":"id","kind":"License"|"Rent","status":"Open"|"In_Progress"|"Resolved"|"Dismissed"}]}. עד 20 פעולות. השתמש רק במזהים מהרשימה ואל תנחש התראה לא ברורה. אם הבקשה לא ברורה החזר actions ריק.';
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 const TRIG = { 30: 'עד 30 יום לפקיעה', 7: 'עד 7 ימים לפקיעה', 0: 'פג תוקף' };
-const RTRIG = { week_before_due: 'תשלום שכירות בעוד שבוע', month_before_series_end: 'סיום סדרת תשלומים בעוד חודש' };
+const RTRIG = { week_before_due: 'תשלום שכירות בעוד שבוע', month_before_series_end: 'סיום סדרת תשלומים בעוד חודש', week_before_series_end: 'סיום סדרת תשלומים בעוד שבוע', series_end_day: 'סדרת תשלומים מסתיימת היום' };
 
 export const sanitizeNotificationActions = (raw, items) => {
   let o; try { o = JSON.parse(String(raw).replace(/^```(?:json)?\s*|\s*```$/g, '').trim()); } catch { o = {}; }
@@ -53,7 +53,7 @@ export const loadNotificationItems = async (user, limit = 100) => {
   if (user.role === 'Manager') filter.branchId = { $in: user.accessibleBranches || [] };
   const [lic, rent] = await Promise.all([
     Notification.find(filter).sort({ createdAt: -1 }).limit(limit).populate('branchId', 'name').populate({ path: 'licenseId', populate: { path: 'licenseTypeId', select: 'name' } }).lean(),
-    RentReminder.find(filter).sort({ createdAt: -1 }).limit(limit).populate('branchId', 'name').lean(),
+    RentReminder.find({ ...filter, rentTrigger: { $ne: 'week_before_due' } }).sort({ createdAt: -1 }).limit(limit).populate('branchId', 'name').lean(),
   ]);
   return [
     ...lic.map((n) => ({ id: String(n._id), kind: 'License', status: n.status, branchName: n.branchId?.name || '', subject: `${n.licenseId?.licenseTypeId?.name || 'אישור'} · ${TRIG[n.triggerDays] || ''}${n.licenseId?.expiryDate ? ` · בתוקף עד ${day(n.licenseId.expiryDate)}` : ''}`, version: new Date(n.updatedAt).toISOString(), createdAt: n.createdAt })),

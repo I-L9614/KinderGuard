@@ -20,6 +20,8 @@ import { getAdminId } from '../utils/access.js';
 import logger from '../utils/logger.js';
 import { requireAiAccess } from './aiAccess.js';
 import { normName } from '../utils/normName.js';
+import { israelToday } from '../utils/israelTime.js';
+import { monthLimits, shiftYm, monthBounds, paymentGroup, GROUP_LABEL, GROUP_ORDER, MONTHS_BACK, MONTHS_FORWARD } from '../utils/rentMonth.js';
 
 // Read-only reports. The model only CHOOSES a report from this allowlist (and a day count); it never
 // sees the data and never writes a query. The server runs a fixed query scoped to what the caller may see.
@@ -39,13 +41,14 @@ export const REPORTS = {
   team_overview: { title: 'צוות המשתמשים בחשבון', adminOnly: true },
   notifications_open: { title: 'התראות פתוחות ובטיפול', adminOnly: false },
   authorities_overview: { title: 'גופי התשלום והסכמים פעילים', adminOnly: true },
+  rent_month: { title: 'תשלומי שכירות לפי חודש', adminOnly: true },
   rent_overdue: { title: 'תשלומי שכירות שעבר מועדם ולא סומנו', adminOnly: true },
   rent_agreements: { title: 'הסכמי שכירות פעילים', adminOnly: true },
   rent_payments: { title: 'תשלומי שכירות של הסכם (לפי סניף, ואפשר גם גוף תשלום וסטטוס)', adminOnly: true },
   rent_active_totals: { title: 'סכומי שכירות של הסכמים פעילים לפי גוף תשלום', adminOnly: true },
   rent_paid_summary: { title: 'סיכום תשלומי שכירות של השנה (לפי מועד תשלום)', adminOnly: true },
 };
-const SYSTEM = `אתה בוחר דוח קריאה בלבד במערכת KinderGuard. החזר JSON בלבד: {"report": אחד מ-${Object.keys(REPORTS).join(', ')}, "days": מספר ימים 1-365 (רק ל-licenses_expiring, ברירת מחדל 60), "branch": "שם סניף כפי שנכתב בבקשה" (אופציונלי, רק לדוחות licenses_*), "type": "שם סוג אישור כפי שנכתב בבקשה" (אופציונלי, רק לדוחות licenses_*), "name": "טקסט שמופיע בשם הסניף, כפי שנכתב בבקשה, כשמבקשים כמה סניפים בשם דומה" (אופציונלי, רק לדוחות licenses_*), בדוח rent_agreements אפשר: "authority": "שם גוף משלם כפי שנכתב", "branch": "שם סניף כפי שנכתב", "direction": "incoming|outgoing" (כל אחד רק אם המשתמש ביקש במפורש). ובדוח team_overview אפשר: "role": "Admin|Manager", "ai": true|false, "branch": "שם סניף כפי שנכתב", "name": "חלק משם כפי שנכתב" (כל אחד רק אם המשתמש ביקש במפורש). ובדוח branches_overview אפשר גם: "status": "Active|Pending_License|Suspended", "noPayer": true (סניפים בלי גוף משלם), "payer": "שם גוף משלם כפי שנכתב", "name": "חלק משם סניף כפי שנכתב" (כל אחד רק אם המשתמש ביקש במפורש)}. רשימת אישורים שהוחלפו לסוג מסוים בסניף מסוים: licenses_history עם branch ו-type. רשימת סניפים שחסר להם אישור מסוג מסוים (שאין להם אותו בכלל, או שפג תוקפו): licenses_missing עם type כפי שנכתב (חובה). שרשרת מלאה של אישור מסוים (הנוכחי וכל הקודמים לפי הקישור ביניהם) לסוג בסניף: licenses_chain עם branch ו-type שניהם כפי שנכתבו. תשלומי שכירות בודדים של סניף: rent_payments עם branch (חובה, כפי שנכתב), ואפשר authority ו-pstatus (Pending|Handed|Cleared|Cancelled) רק אם נכתבו במפורש. אם הבקשה לא מתאימה לאף דוח החזר {"report": null}. אין לך גישה לנתונים.`;
+const SYSTEM = `אתה בוחר דוח קריאה בלבד במערכת KinderGuard. החזר JSON בלבד: {"report": אחד מ-${Object.keys(REPORTS).join(', ')}, "days": מספר ימים 1-365 (רק ל-licenses_expiring, ברירת מחדל 60), "branch": "שם סניף כפי שנכתב בבקשה" (אופציונלי, רק לדוחות licenses_*), "type": "שם סוג אישור כפי שנכתב בבקשה" (אופציונלי, רק לדוחות licenses_*), "name": "טקסט שמופיע בשם הסניף, כפי שנכתב בבקשה, כשמבקשים כמה סניפים בשם דומה" (אופציונלי, רק לדוחות licenses_*), בדוח rent_agreements אפשר: "authority": "שם גוף משלם כפי שנכתב", "branch": "שם סניף כפי שנכתב", "direction": "incoming|outgoing" (כל אחד רק אם המשתמש ביקש במפורש). ובדוח team_overview אפשר: "role": "Admin|Manager", "ai": true|false, "branch": "שם סניף כפי שנכתב", "name": "חלק משם כפי שנכתב" (כל אחד רק אם המשתמש ביקש במפורש). ובדוח branches_overview אפשר גם: "status": "Active|Pending_License|Suspended", "noPayer": true (סניפים בלי גוף משלם), "payer": "שם גוף משלם כפי שנכתב", "name": "חלק משם סניף כפי שנכתב" (כל אחד רק אם המשתמש ביקש במפורש)}. רשימת אישורים שהוחלפו לסוג מסוים בסניף מסוים: licenses_history עם branch ו-type. רשימת סניפים שחסר להם אישור מסוג מסוים (שאין להם אותו בכלל, או שפג תוקפו): licenses_missing עם type כפי שנכתב (חובה). שרשרת מלאה של אישור מסוים (הנוכחי וכל הקודמים לפי הקישור ביניהם) לסוג בסניף: licenses_chain עם branch ו-type שניהם כפי שנכתבו. תשלומי שכירות בודדים של סניף: rent_payments עם branch (חובה, כפי שנכתב), ואפשר authority ו-pstatus (Pending|Handed|Cleared|Cancelled) רק אם נכתבו במפורש. תשלומי שכירות של חודש מסוים בכל הסניפים (מה שיירד, מה שטופל ומה שלא): rent_month עם "monthOffset" מספר שלם (0 החודש הנוכחי, 1 הבא, -1 הקודם; עד 3 חודשים אחורה). אם הבקשה לא מתאימה לאף דוח החזר {"report": null}. אין לך גישה לנתונים.`;
 const USAGE_NOTE = 'תצוגה משוערת בלבד: נספרות רק פניות שעברו דרך נתיבי העוזר בשרת (כולל קריאת מסמכי אישור), לא חיוב ולא מגבלה, ייתכנו רישומים חסרים. המגבלה היחידה שנאכפת היא התקציב הכללי של המערכת.';
 const AUDIT_LABELS = { upload_agreement_document: 'העלאת מסמך להסכם', create_license: 'יצירת אישור מקובץ', license_fill_save: 'שמירת אישור שמולא בעזרת העוזר', create_task: 'יצירת משימה', update_task: 'עדכון משימה', close_task: 'סגירת משימה', delete_task: 'מחיקת משימה', create_branch: 'יצירת סניף', update_branch: 'עדכון סניף', delete_branch: 'מחיקת סניף', create_user: 'יצירת משתמש', rent_mark_handed: 'סימון תשלום כנמסר', rent_mark_cleared: 'סימון תשלום כנפרע', rent_edit_payment: 'עריכת תשלום', rent_revert_payment: 'החזרת סטטוס תשלום', create_agreement: 'יצירת הסכם', update_agreement: 'עדכון הסכם', close_agreement: 'סגירת הסכם', delete_agreement_document: 'מחיקת מסמך הסכם', create_authority: 'יצירת רשות', delete_authority: 'מחיקת רשות', create_license_type: 'יצירת סוג אישור', deactivate_license_type: 'השבתת סוג אישור', archive_license: 'העברת אישור לארכיון', delete_license_file: 'מחיקת קובץ אישור', create_payment_group: 'יצירת קבוצת תשלומים', group_mark_handed: 'סימון קבוצה כנמסרה', group_mark_cleared: 'סימון קבוצה כנפרעה', cancel_payment_group: 'ביטול קבוצת תשלומים', revert_payment_group: 'החזרת סטטוס קבוצה', set_notification_status: 'שינוי סטטוס התראה' };
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
@@ -56,6 +59,7 @@ export const parseReportChoice = (raw, user, prompt) => {
   if (def.adminOnly && user.role !== 'Admin') return null;
   const days = Math.min(365, Math.max(1, Math.floor(Number(o.days)) || 60));
   const choice = { report: o.report, days };
+  if (o.report === 'rent_month') { const n = Number(o.monthOffset); choice.monthOffset = Number.isInteger(n) ? n : 0; }
   // Optional filters apply to license reports only. A name must be written in the user's own request: a filter the
   // model invented is never applied, and the user is told so instead of getting a silently broader report.
   if (String(o.report).startsWith('licenses_')) {
@@ -108,7 +112,7 @@ export const parseReportChoice = (raw, user, prompt) => {
   }
   return choice;
 };
-const ambiguous = (message) => Object.assign(new Error(message), { reportMessage: message });
+const ambiguous = (message, options) => Object.assign(new Error(message), { reportMessage: message, ...(options ? { options } : {}) });
 // Resolve a typed name to exact rows: an exact normalized match wins; otherwise exactly one containing match; else refuse.
 const resolveNamed = (rows, text, label) => {
   const n = normName(text); const exact = rows.filter((r) => normName(r.name) === n);
@@ -117,10 +121,11 @@ const resolveNamed = (rows, text, label) => {
   const names = [...new Set(part.map((r) => r.name))];
   if (names.length === 1) return part;
   if (!names.length) throw ambiguous(`לא נמצא ${label} בשם "${text}" בין אלה שמותר לכם לראות.`);
-  throw ambiguous(`יש כמה ${label === 'סניף' ? 'סניפים' : 'סוגי אישורים'} בשם דומה: ${names.slice(0, 6).join(', ')}. כתבו את השם המדויק.`);
+  if (label === 'סוג אישור') throw ambiguous(`למה הכוונה? יש כמה סוגי אישורים בשם דומה:\n${names.map((n) => '• ' + n).join('\n')}\nכתבו את השם, או "כולם" לכל הסוגים האלה.`, names);
+  throw ambiguous(`יש כמה סניפים בשם דומה: ${names.slice(0, 6).join(', ')}. כתבו את השם המדויק.`);
 };
 
-export const runReport = async (user, { report, days, branch: branchText, type: typeText, status: statusFilter, noPayer, payer: payerText, name: nameText, role: roleFilter, ai: aiFilter, direction: dirFilter, authority: authText, pstatus: payStatus }, meta = {}) => {
+export const runReport = async (user, { report, days, branch: branchText, type: typeText, status: statusFilter, noPayer, payer: payerText, name: nameText, types: typeList, role: roleFilter, monthOffset, ai: aiFilter, direction: dirFilter, authority: authText, pstatus: payStatus }, meta = {}) => {
   const adminId = getAdminId(user); const now = new Date();
   const branchFilter = { kind: { $ne: 'property' }, ...(user.role === 'Admin' ? { adminId } : { adminId, _id: { $in: user.accessibleBranches || [] } }) };
   const branches = await Branch.find(branchFilter).select('name').lean(); let ids = branches.map((b) => b._id); const nameOf = new Map(branches.map((b) => [String(b._id), b.name]));
@@ -129,7 +134,8 @@ export const runReport = async (user, { report, days, branch: branchText, type: 
     if (branchText) ids = resolveNamed(branches, branchText, 'סניף').map((b) => b._id);
     // Free-text name: every visible branch whose name CONTAINS the text (several allowed, unlike branch which must be one). Nothing found is a refusal.
     if (nameText) { const n = normName(nameText); const hit = branches.filter((b) => normName(b.name).includes(n)); if (!hit.length) throw ambiguous(`לא נמצא סניף ששמו מכיל "${nameText}" בין אלה שמותר לכם לראות.`); const keep = new Set(hit.map((b) => String(b._id))); ids = ids.filter((i) => keep.has(String(i))); }
-    if (typeText) { const all = await LicenseType.find({ adminId }).select('name').lean(); typeFilter = { licenseTypeId: { $in: resolveNamed(all, typeText, 'סוג אישור').map((t) => t._id) } }; }
+    if (Array.isArray(typeList) && typeList.length) { const all = await LicenseType.find({ adminId }).select('name').lean(); const hit = typeList.flatMap((n) => { const x = all.filter((t) => normName(t.name) === normName(n)); if (!x.length) throw ambiguous(`לא נמצא סוג אישור בשם "${n}".`); return x; }); typeFilter = { licenseTypeId: { $in: hit.map((t) => t._id) } }; }
+    else if (typeText) { const all = await LicenseType.find({ adminId }).select('name').lean(); typeFilter = { licenseTypeId: { $in: resolveNamed(all, typeText, 'סוג אישור').map((t) => t._id) } }; }
   }
   if (report === 'ai_usage') {
     // Best-effort view, not billing: counts requests that reached the model client (including ones the global cap refused); failed writes are skipped.
@@ -232,6 +238,19 @@ export const runReport = async (user, { report, days, branch: branchText, type: 
     const SL = { Pending: 'ממתין', Handed: 'הופקד', Cleared: 'שולם', Cancelled: 'בוטל' };
     return ps.map((x) => ({ authority: x.authorityName, dueDate: day(x.dueDate), amount: x.amount, method: x.method === 'cheque' ? 'צ׳ק' : 'העברה', status: SL[x.status] || x.status, ...(x.groupId ? { grouped: 'חלק מתשלום מרוכז' } : {}) }));
   }
+  if (report === 'rent_month') {
+    // All branches, one calendar month (Israel time). Past months only back to MONTHS_BACK; not-handled payments (open, due date passed) come first.
+    const off = Number.isInteger(monthOffset) ? monthOffset : 0; const today = israelToday(); const lim = monthLimits(today); const ym = shiftYm(lim.cur, off);
+    if (ym < lim.min) throw ambiguous(`הדוח מציג תשלומי שכירות עד ${MONTHS_BACK} חודשים אחורה בלבד.`);
+    if (ym > lim.max) throw ambiguous(`הדוח מציג תשלומי שכירות עד ${MONTHS_FORWARD} חודשים קדימה בלבד.`);
+    const { from, to } = monthBounds(ym);
+    const q = { adminId, status: { $ne: 'Cancelled' }, dueDate: { $gte: from, $lt: to } };
+    const ps = await RentPayment.find(q).select('branchName authorityName dueDate amount method status').lean();
+    const rows = ps.map((x) => ({ g: paymentGroup(x, today), x })).sort((a, b) => GROUP_ORDER[a.g] - GROUP_ORDER[b.g] || new Date(a.x.dueDate) - new Date(b.x.dueDate));
+    const n = (g) => rows.filter((r) => r.g === g).length;
+    meta.total = rows.length; meta.note = `חודש ${new Intl.DateTimeFormat('he-IL', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(from)} · לא טופלו: ${n('unhandled')} · ממתינים: ${n('upcoming')} · טופלו: ${n('done')}`;
+    return rows.slice(0, meta.limit || 100).map(({ g, x }) => ({ state: GROUP_LABEL[g], branch: x.branchName, authority: x.authorityName, dueDate: day(x.dueDate), amount: x.amount, method: x.method === 'cheque' ? 'צ׳ק' : 'העברה' }));
+  }
   if (report === 'rent_overdue') {
     const p = await RentPayment.find({ adminId, status: 'Pending', dueDate: { $lt: now } }).sort({ dueDate: 1 }).limit(50).select('branchName authorityName dueDate amount').lean();
     return p.map((x) => ({ branch: x.branchName, authority: x.authorityName, dueDate: day(x.dueDate), amount: x.amount }));
@@ -261,20 +280,24 @@ export const runReport = async (user, { report, days, branch: branchText, type: 
     // Same rule as the Reports page, by license type: the branches the type applies to (a type tied to one branch applies to that
     // branch only; otherwise every daycare in scope) with no current license of it ("חסר - לא קיים") or only an expired one
     // ("פג תוקף"; expired counts as needing action, never as present). Scope = the caller's own visible branches (ids).
-    if (!typeText) throw ambiguous('כדי להציג סניפים שחסר להם אישור כתבו את סוג האישור (למשל: אישור 5 שנתי).');
-    const types = resolveNamed(await LicenseType.find({ adminId }).select('name branchId').lean(), typeText, 'סוג אישור');
-    if (types.length !== 1) throw ambiguous('כתבו את שם סוג האישור המדויק.');
-    const ty = types[0]; const inScope = ty.branchId ? ids.filter((i) => String(i) === String(ty.branchId)) : ids;
-    const lic = await License.find({ branchId: { $in: inScope }, licenseTypeId: ty._id, lifecycle: 'Active' }).select('branchId expiryDate status').lean();
-    const has = new Map(lic.map((l) => [String(l.branchId), l]));
-    const out = [];
-    for (const bid of inScope) {
-      const l = has.get(String(bid));
-      if (!l) out.push({ branch: nameOf.get(String(bid)) || '', type: ty.name, status: 'חסר - לא קיים' });
-      else if (l.status === 'Expired' || new Date(l.expiryDate) < now) out.push({ branch: nameOf.get(String(bid)) || '', type: ty.name, status: 'פג תוקף', expiryDate: 'עד ' + day(l.expiryDate).replace(/-/g, '\u2011') });
+    if (!typeText && !(Array.isArray(typeList) && typeList.length)) throw ambiguous('כדי להציג סניפים שחסר להם אישור כתבו את סוג האישור (למשל: בודק חשמל 5 שנתי).');
+    const allTypes = await LicenseType.find({ adminId }).select('name branchId').lean();
+    let tys;
+    if (Array.isArray(typeList) && typeList.length) tys = typeList.flatMap((n) => { const x = allTypes.filter((t) => normName(t.name) === normName(n)); if (!x.length) throw ambiguous(`לא נמצא סוג אישור בשם "${n}".`); return x; });
+    else { tys = resolveNamed(allTypes, typeText, 'סוג אישור'); if (new Set(tys.map((t) => t.name)).size !== 1) throw ambiguous('כתבו את שם סוג האישור המדויק.'); }
+    const out = []; let applicable = 0;
+    for (const ty of tys) {
+      const inScope = ty.branchId ? ids.filter((i) => String(i) === String(ty.branchId)) : ids; applicable += inScope.length;
+      const lic = await License.find({ branchId: { $in: inScope }, licenseTypeId: ty._id, lifecycle: 'Active' }).select('branchId expiryDate status').lean();
+      const has = new Map(lic.map((l) => [String(l.branchId), l]));
+      for (const bid of inScope) {
+        const l = has.get(String(bid));
+        if (!l) out.push({ branch: nameOf.get(String(bid)) || '', type: ty.name, status: 'חסר - לא קיים' });
+        else if (l.status === 'Expired' || new Date(l.expiryDate) < now) out.push({ branch: nameOf.get(String(bid)) || '', type: ty.name, status: 'פג תוקף', expiryDate: 'עד ' + day(l.expiryDate).replace(/-/g, '\u2011') });
+      }
     }
-    out.sort((a, b) => (a.status === b.status ? a.branch.localeCompare(b.branch, 'he') : (a.status === 'חסר - לא קיים' ? -1 : 1)));
-    meta.total = out.length; meta.applicable = inScope.length;
+    out.sort((a, b) => (a.type !== b.type ? a.type.localeCompare(b.type, 'he') : a.status === b.status ? a.branch.localeCompare(b.branch, 'he') : (a.status === 'חסר - לא קיים' ? -1 : 1)));
+    meta.total = out.length; meta.applicable = applicable;
     return out.slice(0, meta.limit || 100);
   }
   if (report === 'licenses_all' || report === 'licenses_history' || report === 'licenses_no_file') {
@@ -294,6 +317,16 @@ export const runReport = async (user, { report, days, branch: branchText, type: 
 
 const EXPORT_CAP = 500;
 const LICENSE_LISTS = ['licenses_missing', 'licenses_all', 'licenses_history', 'licenses_no_file', 'licenses_expiring', 'licenses_expired'];
+const ALL_WORDS = /^(כולם|כולן|את כולם|את כולן|הכל|הכול|כל הסוגים|את כל הסוגים|כל אלה|את כל אלה|כולם בבקשה)$/;
+const pickClarified = (cl, prompt) => {
+  if (!cl || typeof cl !== 'object' || !cl.base || !LICENSE_LISTS.includes(cl.base.report) || !Array.isArray(cl.options) || !cl.options.length || cl.options.length > 30 || !cl.options.every((o) => typeof o === 'string')) return null;
+  const base = { report: cl.base.report, ...(typeof cl.base.branch === 'string' ? { branch: cl.base.branch } : {}), ...(typeof cl.base.name === 'string' ? { name: cl.base.name } : {}), ...(Number.isInteger(cl.base.days) ? { days: cl.base.days } : {}) };
+  const reply = normName(String(prompt || '').replace(/[.!?,]+$/g, ''));
+  if (!reply) return null;
+  if (ALL_WORDS.test(reply)) return { ...base, types: cl.options };
+  const hit = cl.options.filter((o) => normName(o) === reply); const part = hit.length ? hit : cl.options.filter((o) => normName(o).includes(reply) || reply.includes(normName(o)));
+  return part.length === 1 ? { ...base, type: part[0] } : null;
+};
 export const createReportReadsRouter = ({ client }) => {
   const router = express.Router();
   // Server-side export of the whole filtered team list (Admin only, no model call, no emails). Capped and the cap is stated.
@@ -306,23 +339,26 @@ export const createReportReadsRouter = ({ client }) => {
   }));
   // Server-side export of a filtered license list beyond the 50 shown rows. Same scope as the on-screen report (a Manager only sees assigned
   // branches, enforced inside runReport), no model call, capped with the cap stated. Branch and type must resolve to exactly one name.
-  router.post('/reports/export-licenses', asyncHandler(protect), requireAiAccess, [body('report').isIn(LICENSE_LISTS), body('days').optional().isInt({ min: 1, max: 365 }), body('branch').optional().isString().trim().isLength({ max: 80 }), body('type').optional().isString().trim().isLength({ max: 80 }), body('name').optional().isString().trim().isLength({ max: 80 }), handleValidation], asyncHandler(async (req, res) => {
+  router.post('/reports/export-licenses', asyncHandler(protect), requireAiAccess, [body('report').isIn(LICENSE_LISTS), body('days').optional().isInt({ min: 1, max: 365 }), body('branch').optional().isString().trim().isLength({ max: 80 }), body('type').optional().isString().trim().isLength({ max: 80 }), body('types').optional().isArray({ max: 30 }), body('types.*').optional().isString().trim().isLength({ max: 80 }), body('name').optional().isString().trim().isLength({ max: 80 }), handleValidation], asyncHandler(async (req, res) => {
     const meta = { limit: EXPORT_CAP };
     try {
-      const rows = await runReport(req.user, { report: req.body.report, days: req.body.days ? Number(req.body.days) : 60, branch: req.body.branch, type: req.body.type, name: req.body.name }, meta);
+      const rows = await runReport(req.user, { types: req.body.types, report: req.body.report, days: req.body.days ? Number(req.body.days) : 60, branch: req.body.branch, type: req.body.type, name: req.body.name }, meta);
       res.json({ rows, count: rows.length, total: meta.total, capped: meta.total > rows.length, cap: EXPORT_CAP });
     } catch (e) { if (e.reportMessage) return res.status(422).json({ message: e.reportMessage }); res.status(e.statusCode || 500).json({ message: e.statusCode ? e.message : 'הייצוא נכשל' }); }
   }));
-  router.post('/reports/ask', asyncHandler(protect), requireAiAccess, [body('prompt').isString().trim().isLength({ min: 1, max: 1000 }), handleValidation], asyncHandler(async (req, res) => {
+  router.post('/reports/ask', asyncHandler(protect), requireAiAccess, [body('prompt').isString().trim().isLength({ min: 1, max: 1000 }), body('clarify').optional().isObject(), handleValidation], asyncHandler(async (req, res) => {
     try {
-      const { text, costUsd, truncated } = await client.ask({ system: SYSTEM, prompt: req.body.prompt, maxOutput: 200 });
-      const choice = truncated ? null : parseReportChoice(text, req.user, req.body.prompt);
+      // Answer to an earlier "which type did you mean?": read without the model (exact option, or all of them), else treat as a fresh request.
+      const picked = pickClarified(req.body.clarify, req.body.prompt);
+      let text; let costUsd = 0; let truncated = false;
+      if (!picked) ({ text, costUsd, truncated } = await client.ask({ system: SYSTEM, prompt: req.body.prompt, maxOutput: 200 }));
+      const choice = picked || (truncated ? null : parseReportChoice(text, req.user, req.body.prompt));
       if (!choice) return res.json({ report: null, rows: [], message: 'לא מצאתי דוח מתאים לבקשה. אפשר לבקש: אישורים שעומדים לפוג או שפג תוקפם, משימות באיחור, רשימת סניפים' + (req.user.role === 'Admin' ? ', שכירות באיחור.' : '.'), costUsd });
       if (choice.untraced) return res.json({ report: null, rows: [], message: 'אחד מתנאי הסינון (סניף, סוג אישור, גוף משלם, סטטוס תשלום, תפקיד, עוזר AI או שם) לא הופיע במפורש בבקשה, ולכן לא הצגתי דוח. כתבו את התנאי במפורש כפי שהוא במערכת.', costUsd });
       const meta = {}; let rows;
-      try { rows = await runReport(req.user, choice, meta); } catch (e) { if (e.reportMessage) return res.json({ report: null, rows: [], message: e.reportMessage, costUsd }); throw e; }
+      try { rows = await runReport(req.user, choice, meta); } catch (e) { if (e.reportMessage) return res.json({ report: null, rows: [], message: e.reportMessage, costUsd, ...(e.options ? { clarify: { base: { report: choice.report, ...(choice.branch ? { branch: choice.branch } : {}), ...(choice.name ? { name: choice.name } : {}), ...(choice.days ? { days: choice.days } : {}) }, options: e.options.slice(0, 30) } } : {}) }); throw e; }
       logger.info(`ai.report user=${req.user._id} report=${choice.report} rows=${rows.length} costUsd=${costUsd}`);
-      res.json({ report: choice.report, title: REPORTS[choice.report].title, days: choice.report === 'licenses_expiring' ? choice.days : undefined, rows, count: rows.length, ...(meta.total !== undefined ? { total: meta.total } : {}), ...(choice.report === 'rent_agreements' ? { filters: [choice.authority && `גוף משלם: ${choice.authority}`, choice.branch && `סניף: ${choice.branch}`, choice.direction && `כיוון: ${choice.direction === 'incoming' ? 'הרשות משלמת לכם' : 'אתם משלמים'}`].filter(Boolean) } : {}), ...(choice.report === 'ai_usage' ? { note: USAGE_NOTE } : {}), ...(LICENSE_LISTS.includes(choice.report) ? { exportParams: { report: choice.report, ...(choice.report === 'licenses_expiring' ? { days: choice.days } : {}), ...(choice.branch ? { branch: choice.branch } : {}), ...(choice.type ? { type: choice.type } : {}), ...(choice.name ? { name: choice.name } : {}) } } : {}), ...(LICENSE_LISTS.includes(choice.report) ? { filters: [choice.branch && `סניף: ${choice.branch}`, choice.type && `סוג אישור: ${choice.type}`, choice.name && `שם סניף מכיל: ${choice.name}`].filter(Boolean) } : {}), ...(choice.report === 'team_overview' ? { exportParams: { ...(choice.role ? { role: choice.role } : {}), ...(choice.ai === true || choice.ai === false ? { ai: choice.ai } : {}), ...(choice.branch ? { branch: choice.branch } : {}), ...(choice.name ? { name: choice.name } : {}) } } : {}), ...(choice.report === 'team_overview' ? { filters: [choice.role && `תפקיד: ${choice.role === 'Admin' ? 'מנהל חשבון' : 'מנהל סניף'}`, choice.ai === true && 'עם עוזר AI', choice.ai === false && 'בלי עוזר AI', choice.branch && `סניף: ${choice.branch}`, choice.name && `שם מכיל: ${choice.name}`].filter(Boolean) } : {}), ...(choice.report === 'branches_overview' ? { filters: [choice.status && `סטטוס: ${{ Active: 'פעיל', Pending_License: 'ממתין לרישיון', Suspended: 'מושעה' }[choice.status]}`, choice.noPayer && 'ללא גוף משלם', choice.payer && `גוף משלם: ${choice.payer}`, choice.name && `שם מכיל: ${choice.name}`].filter(Boolean) } : {}), ...(choice.branch ? { branchFilter: choice.branch } : {}), ...(choice.type ? { typeFilter: choice.type } : {}), costUsd });
+      res.json({ report: choice.report, title: REPORTS[choice.report].title, days: choice.report === 'licenses_expiring' ? choice.days : undefined, rows, count: rows.length, ...(meta.total !== undefined ? { total: meta.total } : {}), ...(choice.report === 'rent_agreements' ? { filters: [choice.authority && `גוף משלם: ${choice.authority}`, choice.branch && `סניף: ${choice.branch}`, choice.direction && `כיוון: ${choice.direction === 'incoming' ? 'הרשות משלמת לכם' : 'אתם משלמים'}`].filter(Boolean) } : {}), ...(choice.report === 'ai_usage' ? { note: USAGE_NOTE } : {}), ...(choice.report === 'rent_month' ? { note: meta.note } : {}), ...(LICENSE_LISTS.includes(choice.report) ? { exportParams: { report: choice.report, ...(choice.report === 'licenses_expiring' ? { days: choice.days } : {}), ...(choice.branch ? { branch: choice.branch } : {}), ...(choice.type ? { type: choice.type } : {}), ...(choice.types ? { types: choice.types } : {}), ...(choice.name ? { name: choice.name } : {}) } } : {}), ...(LICENSE_LISTS.includes(choice.report) ? { filters: [choice.branch && `סניף: ${choice.branch}`, choice.type && `סוג אישור: ${choice.type}`, choice.types && `סוגי אישור: ${choice.types.join(', ')}`, choice.name && `שם סניף מכיל: ${choice.name}`].filter(Boolean) } : {}), ...(choice.report === 'team_overview' ? { exportParams: { ...(choice.role ? { role: choice.role } : {}), ...(choice.ai === true || choice.ai === false ? { ai: choice.ai } : {}), ...(choice.branch ? { branch: choice.branch } : {}), ...(choice.name ? { name: choice.name } : {}) } } : {}), ...(choice.report === 'team_overview' ? { filters: [choice.role && `תפקיד: ${choice.role === 'Admin' ? 'מנהל חשבון' : 'מנהל סניף'}`, choice.ai === true && 'עם עוזר AI', choice.ai === false && 'בלי עוזר AI', choice.branch && `סניף: ${choice.branch}`, choice.name && `שם מכיל: ${choice.name}`].filter(Boolean) } : {}), ...(choice.report === 'branches_overview' ? { filters: [choice.status && `סטטוס: ${{ Active: 'פעיל', Pending_License: 'ממתין לרישיון', Suspended: 'מושעה' }[choice.status]}`, choice.noPayer && 'ללא גוף משלם', choice.payer && `גוף משלם: ${choice.payer}`, choice.name && `שם מכיל: ${choice.name}`].filter(Boolean) } : {}), ...(choice.branch ? { branchFilter: choice.branch } : {}), ...(choice.type ? { typeFilter: choice.type } : {}), costUsd });
     } catch (e) { res.status(e.statusCode || 500).json({ message: e.statusCode ? e.message : 'AI request failed' }); }
   }));
   return router;

@@ -171,10 +171,9 @@ describe('rent summary cards as shortcuts', () => {
 describe('rent summary cards with empty data (zero-state)', () => {
   beforeEach(() => boot(emptyRentSummary));
 
-  it('upcoming card answers with a toast instead of a broken scroll target', () => {
+  it('upcoming card scrolls to the month panel, which says the month is empty', () => {
     document.getElementById('rentUpcomingCard').click();
-    expect(document.getElementById('rentUpcomingPanel')).toBeNull();
-    expect(document.querySelector('.toast-warning')?.textContent).toContain('אין תשלומים קרובים');
+    expect(document.getElementById('rentUpcomingPanel').textContent).toContain('אין תשלומים בחודש הזה');
   });
 
   it('deposited-checks card answers with a toast instead of an empty list', () => {

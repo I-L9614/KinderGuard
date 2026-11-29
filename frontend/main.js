@@ -3,6 +3,7 @@ import { collapseList, collapseLabel, resetCollapsed, LIST_LIMITS } from './coll
 import { renderLicenseCard, installApprovalMenus } from './licenseCards.js';
 import { createUpdateGuard } from './updateGuard.js';
 import { routeAiPrompt, AI_MODE_LABEL } from './aiRoute.js';
+import { monthLimits, shiftYm, monthBounds, paymentGroup, GROUP_LABEL, GROUP_ORDER } from './rentMonth.js';
 import { parseTypePeriod, addPeriod } from './expiryAutofill.js';
 import { israelToday, israelParts, calendarDay } from './israelTime.js';
 import { SEEN_KEY, SESSION_KEY, popupWindowOpen, planNativeToasts, dueTaskAlertItems, taskDeadlineArrived, resolveAlertTarget, alertToastPayload, summaryToastPayload, testToastPayloads } from './nativeNotify.js';
@@ -352,7 +353,7 @@ const AGR_FIELD = { monthlyAmount: 'סכום חודשי (גם בתדירות ר�
 const AGR_VAL = { monthly: 'חודשי', quarterly: 'רבעוני', annual: 'שנתי', custom: 'מותאם', cheque: 'צ׳ק', transfer: 'העברה', incoming: 'הרשות משלמת לכם', outgoing: 'אתם משלמים לגוף התשלום' };
 const csTxt = (v) => (v && typeof v === 'object' ? `הופקדו ${v.depositedCount} צ׳קים · התחלה: ${v.seriesStartDate || 'לא הוגדר'} · סיום: ${v.seriesEndDate}` : v);
 const AR = (v) => (v && typeof v === 'object' ? csTxt(v) : v === null || v === undefined || v === '' ? 'לא הוגדר' : (AGR_VAL[v] || v));
-const CSV_HEAD = { status: 'סטטוס', branch: 'סניף', type: 'סוג אישור', issued: 'הנפקה', expiryDate: 'תוקף', file: 'קובץ', authority: 'גוף תשלום', dueDate: 'מועד', amount: 'סכום', summary: 'סיכום', when: 'מתי', user: 'משתמש', action: 'פעולה', target: 'יעד', outcome: 'תוצאה' };
+const CSV_HEAD = { state: 'מצב', method: 'אמצעי', status: 'סטטוס', branch: 'סניף', type: 'סוג אישור', issued: 'הנפקה', expiryDate: 'תוקף', file: 'קובץ', authority: 'גוף תשלום', dueDate: 'מועד', amount: 'סכום', summary: 'סיכום', when: 'מתי', user: 'משתמש', action: 'פעולה', target: 'יעד', outcome: 'תוצאה' };
 // Exports exactly the rows the report returned (nothing more is fetched). Cells that start like a formula are neutralized.
 const csvCell = (v) => { let t = v === null || v === undefined ? '' : String(v); if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
 const exportRowsCsv = (csv) => {
@@ -505,9 +506,10 @@ const renderAi = (pending = false) => {
   const normPrompt = (x) => String(x || '').replace(/[\s.,!?'"׳״]+/g, ' ').trim();
   // A request that repeats an earlier request which produced a card (pending or done) is flagged to the model, which decides what to tell the user.
   const looksRepeated = (prompt) => { const n = normPrompt(prompt); if (n.length < 12) return false; for (let i = 0; i < aiChat.length - 1; i++) { const m = aiChat[i]; if (m.role === 'user' && normPrompt(m.text) === n) { const r = aiChat[i + 1]; if (r && r.proposal && (r.proposal.actions || []).some((_, k) => !r.done?.[k]?.dismissed)) return true; } } return false; };
+  let aiPendingClarify = null;
   const runFlow = async (mode, prompt, via) => {
       if (mode === 'tasks' || mode === 'rent' || mode === 'branches' || mode === 'team' || mode === 'agreements' || mode === 'authorities' || mode === 'licenses' || mode === 'notifications' || mode === 'groups') { const r = await api(mode === 'groups' ? '/api/ai/payment-groups/propose' : mode === 'notifications' ? '/api/ai/notifications/propose' : mode === 'licenses' ? '/api/ai/licenses/propose' : mode === 'authorities' ? '/api/ai/authorities/propose' : mode === 'rent' ? '/api/ai/rent/propose' : mode === 'agreements' ? '/api/ai/agreements/propose' : mode === 'team' ? '/api/ai/team/propose' : mode === 'branches' ? '/api/ai/branches/propose' : '/api/ai/tasks/propose', { method: 'POST', body: JSON.stringify({ prompt }) }); aiChat.push({ role: 'assistant', via, text: r.summary || (r.actions.length ? '' : 'לא נמצאה פעולה מתאימה.'), proposal: r, done: {} }); }
-      else if (mode === 'reports') { const r = await api('/api/ai/reports/ask', { method: 'POST', body: JSON.stringify({ prompt }) }); const line = (x) => Object.entries(x).filter(([k, v]) => k !== 'fileLicenseId' && v).map(([, v]) => v).join(' · '); aiChat.push({ role: 'assistant', via, files: (r.rows || []).filter((x) => x.fileLicenseId).map((x) => ({ id: x.fileLicenseId, label: [x.branch, x.type].filter(Boolean).join(' · ') })), csv: r.report && r.count ? { rows: r.rows, title: r.title } : null, exportAll: r.report === 'team_overview' && state.user?.role === 'Admin' && r.total > r.count ? { params: r.exportParams || {}, total: r.total, endpoint: '/api/ai/reports/export-team', noun: 'משתמשים' } : (['licenses_missing', 'licenses_all', 'licenses_history', 'licenses_no_file', 'licenses_expiring', 'licenses_expired'].includes(r.report) && r.total > r.count && r.exportParams ? { params: r.exportParams, total: r.total, endpoint: '/api/ai/reports/export-licenses', noun: 'אישורים' } : null), text: r.report ? `${r.title}${r.days ? ` (${r.days} ימים)` : ''}${r.note ? `\nהערה: ${r.note}` : ''}${(r.filters || []).length ? `\nסינון: ${r.filters.join(' · ')}` : ''}${r.branchFilter ? `\nסינון לפי סניף: ${r.branchFilter}` : ''}${r.typeFilter ? `\nסינון לפי סוג אישור: ${r.typeFilter}` : ''}${r.count ? `\nמספר שורות בדוח: ${r.count}${r.total > r.count ? ` (מוצגות ${r.count} מתוך ${r.total}, הדוח מוגבל ל-${r.count} שורות)` : ''}\n` + r.rows.map((x) => '• ' + line(x)).join('\n') : '\nלא נמצאו נתונים בדוח הזה.'}` : r.message }); }
+      else if (mode === 'reports') { const pc = aiPendingClarify; aiPendingClarify = null; const r = await api('/api/ai/reports/ask', { method: 'POST', body: JSON.stringify(pc ? { prompt, clarify: pc } : { prompt }) }); const line = (x) => Object.entries(x).filter(([k, v]) => k !== 'fileLicenseId' && v).map(([, v]) => v).join(' · '); aiChat.push({ role: 'assistant', via, clarify: r.clarify || null, files: (r.rows || []).filter((x) => x.fileLicenseId).map((x) => ({ id: x.fileLicenseId, label: [x.branch, x.type].filter(Boolean).join(' · ') })), csv: r.report && r.count ? { rows: r.rows, title: r.title } : null, exportAll: r.report === 'team_overview' && state.user?.role === 'Admin' && r.total > r.count ? { params: r.exportParams || {}, total: r.total, endpoint: '/api/ai/reports/export-team', noun: 'משתמשים' } : (['licenses_missing', 'licenses_all', 'licenses_history', 'licenses_no_file', 'licenses_expiring', 'licenses_expired'].includes(r.report) && r.total > r.count && r.exportParams ? { params: r.exportParams, total: r.total, endpoint: '/api/ai/reports/export-licenses', noun: 'אישורים' } : null), text: r.report ? `${r.title}${r.days ? ` (${r.days} ימים)` : ''}${r.note ? `\nהערה: ${r.note}` : ''}${(r.filters || []).length ? `\nסינון: ${r.filters.join(' · ')}` : ''}${r.branchFilter ? `\nסינון לפי סניף: ${r.branchFilter}` : ''}${r.typeFilter ? `\nסינון לפי סוג אישור: ${r.typeFilter}` : ''}${r.count ? `\nמספר שורות בדוח: ${r.count}${r.total > r.count ? ` (מוצגות ${r.count} מתוך ${r.total}, הדוח מוגבל ל-${r.count} שורות)` : ''}\n` + r.rows.map((x) => '• ' + line(x)).join('\n') : '\nלא נמצאו נתונים בדוח הזה.'}` : r.message }); }
   };
   const send = async (text) => {
     const prompt = text.trim(); if (!prompt) return;
@@ -516,6 +518,10 @@ const renderAi = (pending = false) => {
     try {
       // Automatic mode: the page works out which flow the request belongs to and calls that flow's endpoint. Cards, approval and password stay inline.
       let mode = aiMode; let via = ''; let fallbackMode = '';
+      // The assistant asked "which type did you mean?" in its last message: a short, non-request reply answers it (one name, or "all of them") and goes back to the reports flow with that question.
+      const lastA = [...aiChat].slice(0, -1).reverse().find((m) => m.role === 'assistant');
+      aiPendingClarify = lastA?.clarify && aiChat.slice(0, -1).at(-1) === lastA && prompt.length <= 60 && routeAiPrompt(prompt, { admin: state.user?.role === 'Admin' }).kind !== 'mode' ? lastA.clarify : null;
+      if (aiPendingClarify) { mode = 'reports'; via = AI_MODE_LABEL.reports || ''; }
       if (mode === 'chat') {
         const rt = routeAiPrompt(prompt, { admin: state.user?.role === 'Admin' });
         if (rt.kind === 'approval-word') { const pend = aiChat.some((m) => m.proposal && m.proposal.actions.some((a, i) => !(m.done && m.done[i]))); aiChat.push({ role: 'assistant', text: pend ? 'לאישור לחצו על "אישור ושמירה" בכרטיס ההצעה למעלה (ואם נדרש, יוצג שדה סיסמה). אני לא מבצע שינוי לפי הודעת טקסט.' : 'אין כרגע הצעה שממתינה לאישור.' }); renderAi(); return; }
@@ -913,6 +919,7 @@ const renderAlerts = () => {
   app.querySelectorAll('[data-alert-branch]').forEach((button) => button.onclick = () => { state.branchId = button.dataset.alertBranch; state.page = 'branches'; render(); });
   app.querySelectorAll('[data-alert-rent]').forEach((button) => button.onclick = () => { state.page = 'rent'; render(); });
 };
+const SERIES_TRIGGERS = ['month_before_series_end', 'week_before_series_end', 'series_end_day'];
 const alertActionsHtml = (item) => `<div class="alert-actions"><button class="secondary small-btn" data-id="${item._id}" data-alert-action="In_Progress">${item.status === 'In_Progress' ? 'בטיפול ✓' : 'התחל טיפול'}</button><button class="secondary small-btn" data-alert-task="${item._id}" title="פתיחת משימה לטיפול בהתראה">＋ משימה</button><button class="primary small-btn" data-id="${item._id}" data-alert-action="Resolved">סימון כטופל</button></div>`;
 
 // Builds the task form prefill for "＋ משימה" on an alert: title, due date and
@@ -920,7 +927,7 @@ const alertActionsHtml = (item) => `<div class="alert-actions"><button class="se
 const alertTaskPrefill = (item) => {
   const branchId = item.branchId?._id || item.branchId || '';
   if (item.kind === 'Rent') {
-    const isSeries = item.rentTrigger === 'month_before_series_end';
+    const isSeries = SERIES_TRIGGERS.includes(item.rentTrigger);
     const name = item.branchName || branchName(item.branchId);
     return isSeries
       ? { title: `הנפקת סדרת צ'קים חדשה - ${name}`, notes: `נוצר מהתראה: הסדרה מסתיימת ב־${date(item.seriesEndDate)}`, dueDate: item.seriesEndDate || null, branchId }
@@ -933,13 +940,13 @@ const alertTaskPrefill = (item) => {
 const alertCard = (item, archived = false) => {
   const stateLabel = { Open: 'חדש', In_Progress: 'בטיפול', Resolved: 'טופל', Dismissed: 'הושתק' }[item.status];
   if (item.kind === 'Rent') {
-    const isSeries = item.rentTrigger === 'month_before_series_end';
+    const isSeries = SERIES_TRIGGERS.includes(item.rentTrigger);
     const title = isSeries ? 'סדרת צ\'קים מסתיימת' : 'תשלום שכירות קרוב';
     const name = esc(item.branchName || branchName(item.branchId));
     const detail = isSeries
       ? `${name} · הסדרה מסתיימת ב־${date(item.seriesEndDate)} - מומלץ להנפיק סדרה חדשה`
       : `${name} · ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`;
-    return `<article class="alert-card ${isSeries ? 'urgent' : ''}"><div class="alert-marker ${isSeries ? 'warning' : 'blue'}">₪</div><div class="alert-copy"><div class="alert-heading"><strong>${title}</strong><span class="status-pill ${isSeries ? 'warning' : 'neutral'}">${isSeries ? 'חודש מראש' : 'שבוע מראש'}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-rent="1">${detail}</button></p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
+    return `<article class="alert-card ${isSeries ? 'urgent' : ''}"><div class="alert-marker ${isSeries ? 'warning' : 'blue'}">₪</div><div class="alert-copy"><div class="alert-heading"><strong>${title}</strong><span class="status-pill ${isSeries ? 'warning' : 'neutral'}">${isSeries ? ({ week_before_series_end: 'שבוע מראש', series_end_day: 'היום' }[item.rentTrigger] || '30 יום מראש') : 'שבוע מראש'}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-rent="1">${detail}</button></p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
   }
   const license = item.licenseId || {}; const kind = item.triggerDays === 30 ? '30 יום מראש' : item.triggerDays === 7 ? 'שבוע מראש' : 'היום';
   return `<article class="alert-card ${item.triggerDays === 0 ? 'urgent' : ''}"><div class="alert-marker ${item.triggerDays === 0 ? 'danger' : item.triggerDays === 7 ? 'warning' : 'blue'}">${item.triggerDays === 0 ? '!' : '◷'}</div><div class="alert-copy"><div class="alert-heading"><strong>${esc(typeName(license.licenseTypeId))}</strong><span class="status-pill ${item.triggerDays === 0 ? 'danger' : item.triggerDays === 7 ? 'warning' : 'neutral'}">${kind}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-branch="${item.branchId?._id || item.branchId}">${esc(branchName(item.branchId))}</button> · פקיעה ${date(license.expiryDate)}</p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
@@ -1090,13 +1097,25 @@ const renderRent = async () => {
   const in30 = new Date(today.getTime() + 30 * 86400000);
   const byDueDate = (a, b) => new Date(a.dueDate) - new Date(b.dueDate);
   const openPayments = payments.filter((p) => ['Pending', 'Handed'].includes(p.status));
-  const overdue = openPayments.filter((p) => new Date(p.dueDate) < today).sort(byDueDate);
+  const lim = monthLimits(today);
+  // What already went down is shown for the last 3 months only (older open rows stay in the data, not on this page).
+  const overdue = openPayments.filter((p) => new Date(p.dueDate) < today && new Date(p.dueDate) >= monthBounds(lim.min).from).sort(byDueDate);
   const upcoming = openPayments.filter((p) => new Date(p.dueDate) >= today && new Date(p.dueDate) <= in30).sort(byDueDate);
   const handedCount = payments.filter((p) => p.status === 'Handed').length;
   // Shared row markup for the two open-payment lists; each list shows up to
   // LIST_LIMIT rows until "show all" is clicked.
   const LIST_LIMIT = 7;
   const paymentRow = (p) => { const [cls, txt] = rentStatusPill(p.status); return `<article class="license-row" data-payment-id="${p._id}"><div class="license-icon ${p.status === 'Handed' ? 'warning' : ''}">${p.method === 'cheque' ? '✎' : '⇄'}</div><div class="license-main"><strong>${esc(p.branchName)}</strong><small>${esc(p.authorityName)} · ${rentMethodText(p.method)} · פרעון ${date(p.dueDate)}</small></div><span class="amount-cell">${money(p.amount)}</span><span class="status-pill ${cls}">${txt}</span>${p.method === 'cheque' && p.status === 'Pending' ? `<button class="text-button" data-rent-handed="${p._id}">סמן כנמסר</button>` : ''}<button class="text-button" data-rent-cleared="${p._id}">סמן כנפרע</button></article>`; };
+  if (!state.rentMonth || state.rentMonth < lim.min || state.rentMonth > lim.max) state.rentMonth = lim.cur;
+  const monthLabel = (ym) => new Intl.DateTimeFormat('he-IL', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(monthBounds(ym).from);
+  // One calendar month of payments: not handled (due date passed, not marked) highlighted first, then upcoming, then handled.
+  const monthPanelHtml = () => {
+    const { from, to } = monthBounds(state.rentMonth);
+    const rows = payments.filter((p) => new Date(p.dueDate) >= from && new Date(p.dueDate) < to).map((p) => ({ p, g: paymentGroup(p, today) })).sort((a, b) => GROUP_ORDER[a.g] - GROUP_ORDER[b.g] || byDueDate(a.p, b.p));
+    const part = (g, title, cls) => { const list = rows.filter((r) => r.g === g); return list.length ? `<div class="rent-month-group ${cls}"><h4>${title} <span class="muted">(${list.length})</span></h4><div class="license-list">${list.map((r) => paymentRow(r.p)).join('')}</div></div>` : ''; };
+    const body = rows.length ? part('unhandled', 'לא טופלו - המועד עבר ולא סומן', 'rent-unhandled') + part('upcoming', 'עומדים לרדת', 'rent-upcoming') + part('done', 'טופלו', 'rent-done') : '<p class="muted">אין תשלומים בחודש הזה.</p>';
+    return `<section class="panel" id="rentUpcomingPanel"><div class="section-heading"><div><h3>תשלומים לפי חודש</h3><p>מה שעומד לרדת ומה שכבר ירד. אחורה עד 3 חודשים.</p></div><div class="month-nav"><button class="secondary small-btn" data-rent-month="prev"${state.rentMonth <= lim.min ? ' disabled' : ''}>חודש קודם</button><strong>${monthLabel(state.rentMonth)}</strong><button class="secondary small-btn" data-rent-month="next"${state.rentMonth >= lim.max ? ' disabled' : ''}>חודש הבא</button>${state.rentMonth !== lim.cur ? '<button class="text-button" data-rent-month="today">החודש הנוכחי</button>' : ''}</div></div>${body}</section>`;
+  };
   const visibleList = (list, stateKey) => (state[stateKey] ? list : list.slice(0, LIST_LIMIT));
   const moreButton = (list, stateKey) => (list.length > LIST_LIMIT ? `<button class="secondary small-btn full" data-rent-more="${stateKey}">${collapseLabel(list.length - LIST_LIMIT, !!state[stateKey])}</button>` : '');
   // Yearly figure per agreement for the annual stat card: stored yearly sum,
@@ -1133,12 +1152,14 @@ const renderRent = async () => {
   app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">תשלומי שכירות</div><h2>שכירות לרשויות</h2><p>מעקב תשלומי שכר דירה למועצות ולגופים פרטיים לפי מעון. תיעוד בלבד, ללא העברת כסף בפועל.</p></div><div class="button-row"><button class="secondary" id="newAuthority">＋ גוף לתשלום</button><button class="secondary" id="newGroup">₪ תשלום מרוכז</button><button class="primary" id="newAgreement">＋ הסכם שכירות</button></div></section>
   <section class="stats-grid"><article class="stat-card clickable" id="rentAnnualCard" role="button" tabindex="0" title="מעבר לרשויות וההסכמים"><span class="stat-icon teal">₪</span><div><strong>${money(annualTotal)}</strong><small>סה״כ שנתי, כל הרשויות</small></div></article><article class="stat-card clickable" id="rentUpcomingCard" role="button" tabindex="0" title="מעבר לתשלומים הקרובים"><span class="stat-icon amber">${upcoming.length}</span><div><strong>תשלומים קרובים</strong><small>מהיום ו־30 יום קדימה</small></div></article><article class="stat-card clickable" id="rentChecksCard" role="button" tabindex="0" title="רשימת הצ'קים שהופקדו"><span class="stat-icon blue">${handedCount}</span><div><strong>צ'קים מופקדים</strong><small>נמסרו, טרם נפרעו</small></div></article><article class="stat-card clickable" id="rentAlertsCard" role="button" tabindex="0" title="מעבר להתראות השכירות"><span class="stat-icon coral">${rentAlerts}</span><div><strong>תזכורות פעילות</strong><small>מועדי תשלום וסדרות צ'קים</small></div></article></section>
   ${overdue.length ? `<section class="panel" id="rentOverduePanel"><div class="section-heading"><div><h3>עבר מועד הפרעון · ממתין לבירור</h3><p>תשלומים פתוחים שהמועד שלהם עבר, מהישן לחדש. המערכת לא מסמנת אותם לבד כשולמו או כחוב - סמנו \"נפרע\" רק אחרי שווידאתם שהתשלום בוצע בפועל.</p></div><span class="inbox-total">${overdue.length} לבירור</span></div><div class="license-list">${visibleList(overdue, 'rentShowAllOverdue').map(paymentRow).join('')}</div>${moreButton(overdue, 'rentShowAllOverdue')}</section>` : ''}
-  ${upcoming.length ? `<section class="panel" id="rentUpcomingPanel"><div class="section-heading"><div><h3>תשלומים קרובים</h3><p>מהיום ועד 30 הימים הבאים, לפי מועד פרעון</p></div></div><div class="license-list">${visibleList(upcoming, 'rentShowAllUpcoming').map(paymentRow).join('')}</div>${moreButton(upcoming, 'rentShowAllUpcoming')}</section>` : ''}
+  ${monthPanelHtml()}
   <div id="rentAuthoritiesTop"></div>${authorities.length ? `<div class="rent-authority-filter"><label for="rentAuthorityFilter">סינון לפי רשות</label><select id="rentAuthorityFilter"><option value=""${!filterId ? ' selected' : ''}>כל הרשויות</option>${authorities.map((a) => `<option value="${esc(a._id)}"${filterId === a._id ? ' selected' : ''}>${esc(a.name)}${a.type === 'private' ? ' (פרטי)' : ''}</option>`).join('')}</select></div>` : ''}
   ${visibleAuthorities.length ? visibleAuthorities.map(authorityPanel).join('') : `<div class="empty-state"><span>₪</span><h3>${authorities.length ? 'לא נמצאה רשות מתאימה' : 'עוד אין רשויות'}</h3><p>${authorities.length ? 'נסו סינון אחר.' : 'הוסיפו את הרשות הראשונה ואז הגדירו הסכם שכירות לכל מעון.'}</p></div>`}
   ${groups.length ? `<section class="panel"><div class="section-heading"><div><h3>תשלומים מרוכזים</h3><p>צ'ק או העברה אחת שמחולקת בין מספר מעונות</p></div></div><div class="license-list">${groups.map((g) => { const [cls, txt] = rentStatusPill(g.status); return `<article class="license-row"><div class="license-icon ${g.status === 'Handed' ? 'warning' : ''}">${g.method === 'cheque' ? '✎' : '⇄'}</div><div class="license-main"><strong>${esc(g.authorityName)} · ${money(g.totalAmount)}</strong><small>${rentMethodText(g.method)} · מועד ${date(g.dueDate)} · ${g.allocations.map((a) => `${esc(a.branchName)} ${money(a.amount)}`).join(' + ')}</small></div><span class="status-pill ${cls}">${txt}</span>${g.method === 'cheque' && g.status === 'Pending' ? `<button class="text-button" data-group-handed="${g._id}">סמן כנמסר</button>` : ''}${['Pending', 'Handed'].includes(g.status) ? `<button class="text-button" data-group-cleared="${g._id}">סמן כנפרע</button><button class="text-button danger-text" data-group-cancel="${g._id}">ביטול</button>` : ''}${['Handed', 'Cleared'].includes(g.status) ? `<button class="text-button" data-group-revert="${g._id}">בטל סימון</button>` : ''}</article>`; }).join('')}</div></section>` : ''}
   <section class="panel"><div class="section-heading"><div><h3>דוח תשלומים בפועל</h3><p>כמה שולם בפועל בתקופה נבחרת - לכל רשות ולכל מעון</p></div></div><form id="paidReportForm" class="form-grid"><div class="three-col"><label>מתאריך<input type="date" name="from" value="${israelParts().year}-01-01" required></label><label>עד תאריך<input type="date" name="to" value="${israelParts().year}-12-31" required></label><label>רשות<select name="authorityId"><option value="">כל הרשויות</option>${authorities.map((a) => `<option value="${a._id}">${esc(a.name)}</option>`).join('')}</select></label></div><div class="two-col"><label>התקופה נספרת לפי<select name="dateField"><option value="due">מועד הפרעון המתוכנן (מה היה צריך לשלם, ומה עדיין פתוח)</option><option value="cleared">תאריך הפרעון בפועל (כסף שבאמת יצא בתקופה)</option></select></label><div><button class="secondary small-btn" type="submit">הפק דוח</button></div></div></form><div id="paidReportResults"></div></section>
   <section id="rentHistoryPanel"></section>`;
+  app.querySelectorAll('[data-rent-month]').forEach((b) => b.onclick = () => { const w = b.dataset.rentMonth; state.rentMonth = w === 'prev' ? shiftYm(state.rentMonth, -1) : w === 'next' ? shiftYm(state.rentMonth, 1) : lim.cur; state.rentMonthScroll = true; renderRent(); });
+  if (state.rentMonthScroll) { state.rentMonthScroll = false; document.getElementById('rentUpcomingPanel')?.scrollIntoView({ block: 'start' }); }
   document.getElementById('newAuthority').onclick = authorityForm;
   document.getElementById('newAgreement').onclick = () => rentAgreementForm();
   document.getElementById('newGroup').onclick = () => rentGroupForm();
