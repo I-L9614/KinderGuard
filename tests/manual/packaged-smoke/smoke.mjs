@@ -262,10 +262,11 @@ try {
   ok('rent page captured (dist/rent-cards.png) - summary cards and update button in the top bar');
   await evalJs('document.getElementById("rentUpcomingCard").click(); return true;');
   await sleep(800);
-  const toast1 = await evalJs('return document.querySelector(".toast-warning")?.textContent || null');
-  if (!toast1 || !toast1.includes('אין תשלומים קרובים')) fail('upcoming-payments card did not answer the empty state: ' + toast1);
+  // Since the month-by-month view the payments panel always exists: the card scrolls to it (no toast).
+  const monthPanel = await evalJs('return !!document.getElementById("rentUpcomingPanel")');
+  if (!monthPanel) fail('upcoming-payments card: the month panel is missing from the rent page');
   captureScreen('rent-card-empty-toast.png');
-  ok('upcoming-payments card answers the zero-data state with a toast (captured in dist/rent-card-empty-toast.png)');
+  ok('upcoming-payments card leads to the month-by-month panel (captured in dist/rent-card-empty-toast.png)');
   await evalJs('document.getElementById("rentChecksCard").click(); return true;');
   await sleep(800);
   const toast2 = await evalJs('return document.querySelectorAll(".toast-warning").length');
