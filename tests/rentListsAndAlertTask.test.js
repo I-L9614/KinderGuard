@@ -142,6 +142,22 @@ describe('month panel list limits', () => {
   });
 });
 
+describe('non-monthly payments show only in their due month', () => {
+  const midMonth = (offset) => { const n = new Date(); return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + offset, 15, 9)).toISOString(); };
+  beforeEach(async () => {
+    // a quarterly agreement: one row at +2 months and one at +5 (3 months apart), nothing in between
+    rentSummary.payments.push(...[2, 5].map((o) => ({ _id: `q${o}`, agreementId: 'ag1', branchName: 'גן רבעוני', authorityName: 'מועצה אזורית בדיקה', method: 'cheque', amount: 15000, dueDate: midMonth(o), status: 'Pending' })));
+    await boot('rent');
+  });
+  it('quarterly rows appear in months +2 and +5 only, once each', async () => {
+    const panel = () => document.getElementById('rentUpcomingPanel');
+    const next = async () => { panel().querySelector('[data-rent-month="next"]').click(); await flush(); };
+    const seen = [];
+    for (let m = 1; m <= 6; m++) { await next(); seen.push([m, panel().querySelectorAll('[data-payment-id^="q"]').length]); }
+    expect(seen).toEqual([[1, 0], [2, 1], [3, 0], [4, 0], [5, 1], [6, 0]]);
+  });
+});
+
 describe('open task from an alert', () => {
   beforeEach(() => boot('alerts'));
 
