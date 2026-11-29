@@ -28,6 +28,7 @@ export const AI_CAPABILITIES = {
   'GET /api/push/key': { status: 'excluded', tier: 'security' },
   'POST /api/push/subscriptions': { status: 'excluded', tier: 'security' },
   'DELETE /api/push/subscriptions': { status: 'excluded', tier: 'security' },
+  'GET /api/push/subscriptions/count': { status: 'excluded', tier: 'security' },
   'POST /api/push/test': { status: 'excluded', tier: 'security' },
   'GET /api/rent/summary': { status: 'partial', tier: 'read', covers: 'reports rent_month (all branches, one calendar month, not-handled first, 3 months back, up to 24 forward) and rent_active_totals only: per authority monthly and yearly totals and active-agreement count; report rent_agreements lists ACTIVE agreements (branch, payer, direction, frequency, scheduled amount, method, first due, cheque series end) with optional payer, branch and direction filters (traced to the request, max 50 rows, total stated, shown-rows CSV); no per-payment listing and no closed agreements; report rent_payments (Admin, read only, from the payments collection, no app route of its own): the scheduled payments of ONE branch written in the request (due date, amount, method, status, grouped flag), optionally one payer and one status only when written, max 60 rows, total stated; no cross-branch listing, no date-range filter, no cleared-date view' },
   'GET /api/rent/authorities': { status: 'built', tier: 'read', note: 'report authorities_overview (names, type, active agreement count)' },
