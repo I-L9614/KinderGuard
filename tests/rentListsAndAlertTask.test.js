@@ -120,6 +120,31 @@ describe('rent open-payment lists split', () => {
   });
 });
 
+describe('month panel list limits', () => {
+  const midMonth = (offset) => { const n = new Date(); return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + offset, 15, 9)).toISOString(); };
+  const mk = (id, offset, status) => ({ _id: id, agreementId: 'ag1', branchName: 'גן הדוגמה', authorityName: 'מועצה אזורית בדיקה', method: 'transfer', amount: 100, dueDate: midMonth(offset), status });
+  beforeEach(async () => {
+    rentSummary.payments.push(...Array.from({ length: 12 }, (_, i) => mk(`pu${i}`, -1, 'Pending')), ...Array.from({ length: 9 }, (_, i) => mk(`pd${i}`, -1, 'Cleared')), ...Array.from({ length: 9 }, (_, i) => mk(`pn${i}`, 1, 'Pending')));
+    await boot('rent');
+  });
+  const panel = () => document.getElementById('rentUpcomingPanel');
+  const count = (cls) => panel().querySelectorAll(`.${cls} [data-payment-id]`).length;
+  it('not-handled shows 10 then all 12; handled shows 7 then all 9; upcoming shows 7 then all 9', async () => {
+    panel().querySelector('[data-rent-month="prev"]').click(); await flush();
+    expect(count('rent-unhandled')).toBe(10);
+    expect(count('rent-done')).toBe(7);
+    panel().querySelector('.rent-unhandled [data-rent-more]').click(); await flush();
+    expect(count('rent-unhandled')).toBeGreaterThanOrEqual(12); // plus the older fixture payment when it falls in this month
+    panel().querySelector('.rent-done [data-rent-more]').click(); await flush();
+    expect(count('rent-done')).toBe(9);
+    panel().querySelector('[data-rent-month="today"]').click(); await flush();
+    panel().querySelector('[data-rent-month="next"]').click(); await flush();
+    expect(count('rent-upcoming')).toBe(7);
+    panel().querySelector('.rent-upcoming [data-rent-more]').click(); await flush();
+    expect(count('rent-upcoming')).toBe(9);
+  });
+});
+
 describe('open task from an alert', () => {
   beforeEach(() => boot('alerts'));
 
