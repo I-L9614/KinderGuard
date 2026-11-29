@@ -1125,7 +1125,10 @@ const renderRent = async () => {
   const yearTotals = {};
   payments.forEach((p) => { const y = new Date(p.dueDate).getUTCFullYear(); const t = (yearTotals[y] ||= { all: 0, cleared: 0, n: 0 }); t.all += Number(p.amount) || 0; t.n += 1; if (p.status === 'Cleared') t.cleared += Number(p.amount) || 0; });
   const curYear = israelParts().year;
-  const annualTotal = yearTotals[curYear]?.all || 0;
+  // Current year = annual amounts of the active agreements, each agreement once; previous years = payment rows.
+  const annualTotal = active.reduce((sum, a) => sum + annualFigure(a), 0);
+  yearTotals[curYear] = { all: annualTotal, cleared: yearTotals[curYear]?.cleared || 0, n: active.length, fromAgreements: true };
+  Object.keys(yearTotals).forEach((y) => { if (Number(y) > curYear) delete yearTotals[y]; });
   const rentAlerts = currentAlerts().filter((a) => a.kind === 'Rent').length;
   const filterId = state.rentAuthorityFilter || '';
   const visibleAuthorities = authorities.filter((a) => !filterId || a._id === filterId);
@@ -1136,7 +1139,7 @@ const renderRent = async () => {
     const series = agreement.chequeSeries?.seriesEndDate ? ` · הסדרה מסתיימת ${date(agreement.chequeSeries.seriesEndDate)}` : '';
     return `<article class="license-row">
       <div class="license-icon ${next ? (next.status === 'Handed' ? 'warning' : '') : ''}">${agreement.paymentMethod === 'cheque' ? '✎' : '⇄'}</div>
-      <div class="license-main"><strong>${esc(agreement.branchId?.name || 'סניף')}${agreement.branchId?.kind === 'property' ? ' <span class="muted">(משרד)</span>' : ''}${agreement.direction === 'incoming' ? ' <span class="muted">(הגוף משלם לנו)</span>' : ''}</strong><small>${agreement.frequency ? `${rentFrequencyText(agreement.frequency)} · ${rentMethodText(agreement.paymentMethod)} · ` : ''}${next ? `פרעון הבא ${date(next.dueDate)} · ${money(next.amount)}` : (agreement.monthlyAmount == null && agreement.annualAmount == null && agreement.quarterlyAmount == null ? 'הסכום והמועדים יוזנו בהמשך' : 'אין מועד קרוב')}${series}</small></div>
+      <div class="license-main"><strong>${esc(agreement.branchId?.name || 'סניף')}${agreement.branchId?.kind === 'property' ? ' <span class="muted">(משרד)</span>' : ''}</strong><small>${agreement.frequency ? `${rentFrequencyText(agreement.frequency)} · ${rentMethodText(agreement.paymentMethod)} · ` : ''}${next ? `פרעון הבא ${date(next.dueDate)} · ${money(next.amount)}` : (agreement.monthlyAmount == null && agreement.annualAmount == null && agreement.quarterlyAmount == null ? 'הסכום והמועדים יוזנו בהמשך' : 'אין מועד קרוב')}${series}</small></div>
       <span class="amount-cell">${rentPeriodAmountCell(agreement)}</span>
       <span class="status-pill ${pillClass}">${pillText}</span>
       ${next && agreement.paymentMethod === 'cheque' && next.status === 'Pending' ? `<button class="text-button" data-rent-handed="${next._id}">סמן כנמסר</button>` : ''}
@@ -1195,7 +1198,7 @@ const renderRent = async () => {
   // Summary cards double as shortcuts to the matching places on the page.
   const cardAction = (id, action) => { const card = document.getElementById(id); card.onclick = action; card.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); action(); } }; };
   const scrollToRent = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  cardAction('rentAnnualCard', () => { const years = Object.keys(yearTotals).map(Number).sort((a, b) => b - a); modal(`סה״כ תשלומי שכירות לפי שנים`, `<p class="muted">כל הרשויות והמעונות, לפי מועד הפרעון. תשלומים שבוטלו לא נספרים.</p><div class="license-list">${years.map((y) => `<article class="license-row"><div class="license-main"><strong>${y}${y === curYear ? ' (השנה)' : ''}</strong><small>${yearTotals[y].n} תשלומים · מתוכם נפרע ${money(yearTotals[y].cleared)}</small></div><span class="amount-cell">${money(yearTotals[y].all)}</span></article>`).join('') || '<p class="muted">אין עדיין תשלומים.</p>'}</div>`); });
+  cardAction('rentAnnualCard', () => { const years = Object.keys(yearTotals).map(Number).sort((a, b) => b - a); modal(`סה״כ תשלומי שכירות לפי שנים`, `<p class="muted">כל הרשויות והמעונות, לפי מועד הפרעון. תשלומים שבוטלו לא נספרים.</p><div class="license-list">${years.map((y) => `<article class="license-row"><div class="license-main"><strong>${y}${y === curYear ? ' (השנה)' : ''}</strong><small>${yearTotals[y].fromAgreements ? `${yearTotals[y].n} הסכמים פעילים · לפי סכומי ההסכמים` : `${yearTotals[y].n} תשלומים`} · נפרע עד היום ${money(yearTotals[y].cleared)}</small></div><span class="amount-cell">${money(yearTotals[y].all)}</span></article>`).join('') || '<p class="muted">אין עדיין תשלומים.</p>'}</div>`); });
   cardAction('rentUpcomingCard', () => { if (document.getElementById('rentUpcomingPanel')) scrollToRent('rentUpcomingPanel'); else toast('אין תשלומים קרובים ב־30 הימים הבאים', 'warning'); });
   cardAction('rentChecksCard', () => {
     const handed = payments.filter((p) => p.status === 'Handed').sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));

@@ -123,7 +123,9 @@ describe('rent summary cards as shortcuts', () => {
     document.getElementById('rentAnnualCard').click();
     await flush();
     expect(document.querySelector('.modal')).not.toBeNull();
-    expect(document.querySelector('.modal').textContent).toContain(String(new Date().getFullYear()));
+    const txt = document.querySelector('.modal').textContent;
+    expect(txt).toContain(String(new Date().getFullYear()));
+    expect(txt).toContain('הסכמים פעילים');
   });
 
   it('uses one labelled picker, defaults to all, and preserves private labels safely', () => {
