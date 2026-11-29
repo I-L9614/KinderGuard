@@ -425,7 +425,7 @@ const AGR_FIELD = { monthlyAmount: 'סכום חודשי (גם בתדירות ר�
 const AGR_VAL = { monthly: 'חודשי', quarterly: 'רבעוני', annual: 'שנתי', custom: 'מותאם', cheque: 'צ׳ק', transfer: 'העברה', incoming: 'הרשות משלמת לכם', outgoing: 'אתם משלמים לגוף התשלום' };
 const csTxt = (v) => (v && typeof v === 'object' ? `הופקדו ${v.depositedCount} צ׳קים · התחלה: ${v.seriesStartDate || 'לא הוגדר'} · סיום: ${v.seriesEndDate}` : v);
 const AR = (v) => (v && typeof v === 'object' ? csTxt(v) : v === null || v === undefined || v === '' ? 'לא הוגדר' : (AGR_VAL[v] || v));
-const CSV_HEAD = { state: 'מצב', method: 'אמצעי', status: 'סטטוס', branch: 'סניף', payments: 'תשלומים', type: 'סוג אישור', issued: 'הנפקה', expiryDate: 'תוקף', file: 'קובץ', authority: 'גוף תשלום', dueDate: 'מועד', amount: 'סכום', summary: 'סיכום', when: 'מתי', user: 'משתמש', action: 'פעולה', target: 'יעד', outcome: 'תוצאה' };
+const CSV_HEAD = { state: 'מצב', method: 'אמצעי', status: 'סטטוס', branch: 'סניף', payments: 'תשלומים', type: 'סוג אישור', issued: 'הנפקה', expiryDate: 'תוקף', file: 'קובץ', authority: 'גוף תשלום', dueDate: 'מועד', amount: 'סכום', summary: 'סיכום', when: 'מתי', user: 'משתמש', action: 'פעולה', target: 'יעד', outcome: 'תוצאה', month: 'חודש', missing: 'חסרים' };
 // Exports exactly the rows the report returned (nothing more is fetched). Cells that start like a formula are neutralized.
 const csvCell = (v) => { let t = v === null || v === undefined ? '' : String(v); if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
 // Full-page printable view of an assistant report: the combined total, the per-branch breakdown and the full

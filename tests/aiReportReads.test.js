@@ -248,8 +248,8 @@ describe('POST /api/ai/reports/ask', () => {
     const all = await post({ prompt: 'כולם', clarify: q.clarify });
     expect(all.rows.map((x) => `${x.branch}:${x.type}`)).toEqual(['א2:בודק חשמל 5 שנתי', 'א1:סככות 5 שנתי', 'א2:סככות 5 שנתי']); expect(all.exportParams.types.length).toBe(2); expect(ask.mock.calls.length).toBe(calls);
     const ex = (await request(app).post('/api/ai/reports/export-licenses').set('Authorization', `Bearer ${t}`).send({ report: 'licenses_missing', types: all.exportParams.types }).expect(200)).body; expect(ex.count).toBe(3);
-    // an unrelated reply is a fresh request (model is asked), and a forged option name is refused
-    ask.mockResolvedValueOnce({ text: JSON.stringify({ report: null }), costUsd: 0 }); await post({ prompt: 'מה מזג האוויר', clarify: q.clarify }); expect(ask.mock.calls.length).toBe(calls + 1);
+    // an unrelated reply is a fresh request (model is asked, and a picker miss then also tries a free-form plan), and a forged option name is refused
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ report: null }), costUsd: 0 }); await post({ prompt: 'מה מזג האוויר', clarify: q.clarify }); expect(ask.mock.calls.length).toBe(calls + 2);
     const forged = await post({ prompt: 'כולם', clarify: { field: 'type', base: q.clarify.base, options: ['לא קיים'] } }); expect(forged.report).toBe(null); expect(forged.message).toContain('לא נמצא סוג אישור');
   });
 

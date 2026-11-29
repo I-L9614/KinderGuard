@@ -23,6 +23,7 @@ import { normName } from '../utils/normName.js';
 import { israelToday } from '../utils/israelTime.js';
 import { roundShekel, shekel } from '../utils/money.js';
 import { withHistory, userWords } from './withHistory.js';
+import { freeReportSystem, parseFreeSpec, runFreeReport } from './freeReport.js';
 import { monthLimits, shiftYm, monthBounds, paymentGroup, GROUP_LABEL, GROUP_ORDER, MONTHS_BACK, MONTHS_FORWARD } from '../utils/rentMonth.js';
 
 // Read-only reports. The model only CHOOSES a report from this allowlist (and a day count); it never
@@ -404,7 +405,22 @@ export const createReportReadsRouter = ({ client }) => {
       // resolve against what was asked and shown. Filters still must appear in the USER's own words, current or earlier.
       if (!picked) ({ text, costUsd, truncated } = await client.ask({ system: reportSystem(), prompt: withHistory(req.body.history, req.body.prompt), maxOutput: 200 }));
       const choice = picked || (truncated ? null : parseReportChoice(text, req.user, userWords(req.body.history, req.body.prompt)));
-      if (!choice) return res.json({ report: null, rows: [], message: 'לא מצאתי דוח מתאים לבקשה. אפשר לבקש: אישורים שעומדים לפוג או שפג תוקפם, משימות באיחור, רשימת סניפים' + (req.user.role === 'Admin' ? ', שכירות באיחור.' : '.'), costUsd });
+      if (!choice) {
+        // No ready report matches: the model writes a free-form plan, the server validates and runs it.
+        const f = await client.ask({ system: freeReportSystem(), prompt: withHistory(req.body.history, req.body.prompt), maxOutput: 300 });
+        costUsd += f.costUsd || 0;
+        const plan = f.truncated ? null : parseFreeSpec(f.text, req.user, userWords(req.body.history, req.body.prompt));
+        if (plan?.untraced) return res.json({ report: null, rows: [], message: 'אחד מתנאי הסינון לא הופיע במפורש בבקשה, ולכן לא הצגתי דוח. כתבו את התנאי במפורש כפי שהוא במערכת.', costUsd });
+        if (plan?.clarify) return res.json({ report: null, rows: [], message: plan.clarify, costUsd });
+        if (plan?.spec) {
+          try {
+            const fr = await runFreeReport(req.user, plan.spec, { runReport });
+            logger.info(`ai.report.free user=${req.user._id} entity=${plan.spec.entity} rows=${fr.rows.length} costUsd=${costUsd}`);
+            return res.json({ report: 'free', title: fr.title, rows: fr.rows, count: fr.rows.length, ...(fr.summary ? { summary: fr.summary } : {}), ...(fr.note ? { note: fr.note } : {}), ...(fr.filters?.length ? { filters: fr.filters } : {}), costUsd });
+          } catch (e) { if (e.reportMessage) return res.json({ report: null, rows: [], message: e.reportMessage, costUsd }); throw e; }
+        }
+        return res.json({ report: null, rows: [], message: 'לא מצאתי דוח מתאים לבקשה. אפשר לבקש: אישורים שעומדים לפוג או שפג תוקפם, משימות באיחור, רשימת סניפים' + (req.user.role === 'Admin' ? ', שכירות באיחור.' : '.'), costUsd });
+      }
       if (choice.untraced) return res.json({ report: null, rows: [], message: 'אחד מתנאי הסינון (סניף, סוג אישור, גוף משלם, סטטוס תשלום, תפקיד, עוזר AI או שם) לא הופיע במפורש בבקשה, ולכן לא הצגתי דוח. כתבו את התנאי במפורש כפי שהוא במערכת.', costUsd });
       const meta = {}; let rows;
       try { rows = await runReport(req.user, choice, meta); } catch (e) { if (e.reportMessage) return res.json({ report: null, rows: [], message: e.reportMessage, costUsd, ...(e.options ? { clarify: { field: e.field, base: { report: choice.report, ...Object.fromEntries(CLARIFY_STR.filter((k) => k !== e.field && typeof choice[k] === 'string').map((k) => [k, choice[k]])), ...(choice.days ? { days: choice.days } : {}) }, options: e.options.slice(0, 30) } } : {}) }); throw e; }
