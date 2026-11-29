@@ -8,6 +8,7 @@ import AiProposal from '../models/AiProposal.js';
 import { getAdminId } from '../utils/access.js';
 import { requireAiAccess } from './aiAccess.js';
 import { parseModelJson } from './modelJson.js';
+import { parseTypePeriod, addPeriod } from '../../frontend/expiryAutofill.js';
 
 // Proposal-only: reads one document and returns suggested form values. It never
 // writes to the database or storage; the user reviews, corrects and saves through
@@ -36,6 +37,18 @@ export const sanitizeProposal = (raw, typeNames) => {
   return { licenseType, issueDate, expiryDate, documentBranch, note: clip(o.note, 200) || '', unclear };
 };
 
+// When the document states no expiry, derive it from the issue date plus the
+// validity encoded in the license-type name (the same shared rule the form's
+// auto-fill uses). A document-stated expiry always wins, and a type name with
+// no period leaves the field empty for manual entry: no guessing. The result
+// is flagged expiryFromType so the form can label it as computed, not read.
+export const fillExpiryFromType = (proposal) => {
+  if (proposal.expiryDate || !proposal.issueDate || !proposal.licenseType) return proposal;
+  const expiry = addPeriod(proposal.issueDate, parseTypePeriod(proposal.licenseType));
+  if (!expiry) return proposal;
+  return { ...proposal, expiryDate: expiry, expiryFromType: true, unclear: proposal.unclear.filter((k) => k !== 'expiryDate') };
+};
+
 export const createLicenseExtractRouter = ({ client }) => {
   const router = express.Router();
   router.post('/license-extract', asyncHandler(protect), requireAiAccess, documentUpload.single('file'), asyncHandler(async (req, res) => {
@@ -53,7 +66,7 @@ export const createLicenseExtractRouter = ({ client }) => {
     const content = [block, { type: 'text', text: `סוגי האישור האפשריים: ${JSON.stringify(typeNames)}. קרא את המסמך והחזר את ה-JSON.` }];
     try {
       const { text, costUsd, truncated } = await client.ask({ system: SYSTEM, content, maxOutput: 1500 });
-      const proposal = sanitizeProposal(truncated ? '' : text, typeNames);
+      const proposal = fillExpiryFromType(sanitizeProposal(truncated ? '' : text, typeNames));
       // Server record bound to this user and to the exact file bytes (sha256); the license save must present it.
       const doc = await AiProposal.create({ userId: req.user._id, adminId: getAdminId(req.user), kind: 'license_fill', fileSha256: crypto.createHash('sha256').update(f.buffer).digest('hex'), action: proposal, expiresAt: new Date(Date.now() + 30 * 60 * 1000) });
       res.json({ ...proposal, proposalId: String(doc._id), costUsd });

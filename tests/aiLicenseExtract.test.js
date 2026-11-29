@@ -4,7 +4,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
-import { sanitizeProposal } from '../src/ai/licenseExtract.js';
+import { sanitizeProposal, fillExpiryFromType } from '../src/ai/licenseExtract.js';
 
 const NAMES = ['אישור בטיחות', 'כיבוי אש שנתי'];
 describe('sanitizeProposal', () => {
@@ -29,6 +29,33 @@ describe('sanitizeProposal', () => {
   });
   it('garbage becomes an all-unclear proposal', () => {
     expect(sanitizeProposal('not json', NAMES).unclear.length).toBe(4);
+  });
+});
+
+describe('fillExpiryFromType', () => {
+  it('derives expiry from the issue date and the period in the type name when the document states none', () => {
+    const p = { licenseType: 'בודק חשמל 5 שנתי', issueDate: '2026-03-10', expiryDate: null, documentBranch: 'גן א', note: '', unclear: ['expiryDate'] };
+    const r = fillExpiryFromType(p);
+    expect(r).toMatchObject({ expiryDate: '2031-03-10', expiryFromType: true, unclear: [] });
+    expect(fillExpiryFromType({ ...p, licenseType: 'כיבוי אש שנתי' }).expiryDate).toBe('2027-03-10');
+    expect(fillExpiryFromType({ ...p, licenseType: 'בדיקת גז חצי שנתי' }).expiryDate).toBe('2026-09-10');
+    expect(fillExpiryFromType({ ...p, licenseType: 'אישור הנדסי שנתיים' }).expiryDate).toBe('2028-03-10');
+  });
+  it('a document-stated expiry always wins and is never recomputed', () => {
+    const p = { licenseType: 'כיבוי אש שנתי', issueDate: '2026-03-10', expiryDate: '2026-12-31', documentBranch: 'גן א', note: '', unclear: [] };
+    const r = fillExpiryFromType(p);
+    expect(r.expiryDate).toBe('2026-12-31'); expect(r).not.toHaveProperty('expiryFromType');
+  });
+  it('leaves the field empty and unclear when the type name carries no period - no guessing', () => {
+    const p = { licenseType: 'אישור בטיחות', issueDate: '2026-03-10', expiryDate: null, documentBranch: 'גן א', note: '', unclear: ['expiryDate'] };
+    const r = fillExpiryFromType(p);
+    expect(r.expiryDate).toBeNull(); expect(r).not.toHaveProperty('expiryFromType'); expect(r.unclear).toEqual(['expiryDate']);
+  });
+  it('does nothing without an issue date or a type', () => {
+    const noIssue = { licenseType: 'כיבוי אש שנתי', issueDate: null, expiryDate: null, documentBranch: null, note: '', unclear: ['issueDate', 'expiryDate', 'documentBranch'] };
+    expect(fillExpiryFromType(noIssue)).toEqual(noIssue);
+    const noType = { licenseType: null, issueDate: '2026-03-10', expiryDate: null, documentBranch: 'גן א', note: '', unclear: ['licenseType', 'expiryDate'] };
+    expect(fillExpiryFromType(noType)).toEqual(noType);
   });
 });
 
@@ -79,6 +106,13 @@ describe('POST /api/ai/license-extract', () => {
     const t = await tokenFor(true); ask.mockRejectedValueOnce(Object.assign(new Error('AI budget reached'), { statusCode: 429 }));
     const r = await post(t).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(429);
     expect(r.body.message).toBe('AI budget reached');
+  });
+  it('computes a missing expiry from the issue date and the type-name period, flagged as computed', async () => {
+    const t = await tokenFor(true);
+    ask.mockResolvedValueOnce({ text: '{"licenseType":"כיבוי אש שנתי","issueDate":"2026-01-05","expiryDate":null,"documentBranch":"גן א","note":""}', costUsd: 0.001 });
+    const r = await post(t).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
+    expect(r.body).toMatchObject({ licenseType: 'כיבוי אש שנתי', issueDate: '2026-01-05', expiryDate: '2027-01-05', expiryFromType: true });
+    expect(r.body.unclear).not.toContain('expiryDate');
   });
   it('without explicit send consent the model is never called', async () => {
     const t = await tokenFor(true); ask.mockClear();

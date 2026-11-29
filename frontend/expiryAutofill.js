@@ -13,6 +13,8 @@ export const parseTypePeriod = (name) => {
     const years = Number(numbered[1]);
     return years > 0 ? { years } : null;
   }
+  // "שנתיים" (two years) contains "שנתי", so it must be checked before the bare form.
+  if (/שנתיים/.test(text)) return { years: 2 };
   if (/שנתי/.test(text)) return { years: 1 };
   return null;
 };

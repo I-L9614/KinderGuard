@@ -891,7 +891,13 @@ const licenseForm = (selectedBranch = null, availableTypes = state.types) => {
         const opt = [...typeSelect.options].find((o) => o.textContent === r.licenseType);
         if (opt) { typeSelect.value = opt.value; badge(typeSelect, 'הוצע על ידי AI · לבדיקה', 'proposed'); } else badge(typeSelect, 'לא ברור במסמך · לבחירה ידנית', 'unclear');
         for (const [input, key] of [[issueInput, 'issueDate'], [expiryInput, 'expiryDate']]) {
-          if (!unclear.has(key) && r[key]) { input.value = r[key]; if (key === 'expiryDate') expiryTouched = true; badge(input, 'הוצע על ידי AI · לבדיקה', 'proposed'); }
+          if (!unclear.has(key) && r[key]) {
+            input.value = r[key];
+            // A type-computed expiry is derived, not read from the document: label it as such and keep
+            // expiryTouched false so changing the type or issue date recalculates it like the manual form.
+            if (key === 'expiryDate' && r.expiryFromType) badge(input, 'חושב מההנפקה לפי שם סוג האישור · לבדיקה', 'proposed');
+            else { if (key === 'expiryDate') expiryTouched = true; badge(input, 'הוצע על ידי AI · לבדיקה', 'proposed'); }
+          }
           else badge(input, 'לא ברור במסמך · למילוי ידני', 'unclear');
         }
         hint.textContent = [r.documentBranch ? `במסמך מופיע: ${r.documentBranch}. זה טקסט מהמסמך בלבד, ודאו בעצמכם שזה הסניף שנבחר.` : 'במסמך לא זוהה שם מעון או סניף. בחרו את הסניף ידנית.', r.note || '', 'השדות המסומנים הם הצעה בלבד. שום דבר לא נשמר עד שתאשרו ותשמרו.'].filter(Boolean).join(' ');

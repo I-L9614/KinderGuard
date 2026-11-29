@@ -20,6 +20,11 @@ describe('parseTypePeriod', () => {
     expect(parseTypePeriod('בדיקת גז חצי שנתי')).toEqual({ months: 6 });
   });
 
+  it('parses שנתיים as two years, not one', () => {
+    expect(parseTypePeriod('אישור הנדסי שנתיים')).toEqual({ years: 2 });
+    expect(parseTypePeriod('בדיקת מעלית שנתיים')).toEqual({ years: 2 });
+  });
+
   it('returns null when the name carries no clear period - no guessing', () => {
     expect(parseTypePeriod('אנאל מעונות יום')).toBeNull();
     expect(parseTypePeriod('אישור בטיחות')).toBeNull();
