@@ -12,7 +12,7 @@ export const applySecurityMiddleware = (app) => {
 
   const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 200,
+    max: Number(process.env.RATE_LIMIT_MAX) || 200,
     standardHeaders: true,
     legacyHeaders: false,
     // Render's uptime probe hits /health continuously; counting it toward the
