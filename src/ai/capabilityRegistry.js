@@ -54,6 +54,7 @@ export const AI_CAPABILITIES = {
   'GET /api/tasks': { status: 'built', tier: 'normal' },
   'POST /api/tasks': { status: 'built', tier: 'normal' },
   'POST /api/tasks/viewed': { status: 'excluded', tier: 'normal' }, // UI badge marker, not an AI action
+  'GET /api/tasks/assignable-users': { status: 'excluded', tier: 'normal' }, // UI recipient-picker feed, not an AI action
   'PATCH /api/tasks/:id': { status: 'built', tier: 'normal' },
   'DELETE /api/tasks/:id': { status: 'built', tier: 'sensitive' },
   'POST /api/users/login': { status: 'excluded', tier: 'security' },

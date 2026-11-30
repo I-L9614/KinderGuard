@@ -6,7 +6,7 @@ import { routeAiPrompt, AI_MODE_LABEL } from './aiRoute.js';
 import { monthLimits, shiftYm, monthBounds, paymentGroup, GROUP_LABEL, GROUP_ORDER } from './rentMonth.js';
 import { parseTypePeriod, addPeriod } from './expiryAutofill.js';
 import { israelToday, israelParts, calendarDay } from './israelTime.js';
-import { SEEN_KEY, SESSION_KEY, popupWindowOpen, planNativeToasts, dueTaskAlertItems, taskDeadlineArrived, resolveAlertTarget, alertToastPayload, summaryToastPayload, testToastPayloads } from './nativeNotify.js';
+import { SEEN_KEY, SESSION_KEY, popupWindowOpen, planNativeToasts, dueTaskAlertItems, taskEventAlertItems, taskDeadlineArrived, resolveAlertTarget, alertToastPayload, summaryToastPayload, testToastPayloads } from './nativeNotify.js';
 import { pushSupported, syncPushSubscription, enablePhonePush, androidShellInfo, shellUpdateAvailable, registerServiceWorker, clearTopicNotifications } from './pushClient.js';
 
 const app = document.getElementById('app');
@@ -264,7 +264,7 @@ const runToasts = () => {
     const popupsOpen = popupWindowOpen();
     const firstOfSession = !sessionStorage.getItem(SESSION_KEY);
     if (popupsOpen) sessionStorage.setItem(SESSION_KEY, '1');
-    const toastSource = state.user.role === 'Manager' ? dueTaskAlertItems(state.tasks) : state.alerts;
+    const toastSource = [...(state.user.role === 'Manager' ? dueTaskAlertItems(state.tasks) : state.alerts), ...taskEventAlertItems(state.tasks, meId(), state.user.role === 'Admin')];
     // Items with a set time of day (task reminders and timed deadlines) are not held to the 11:00 rule; everything else is.
     const plan = popupsOpen ? planNativeToasts(toastSource, { seenIds: seen, firstOfSession }) : planNativeToasts(toastSource.filter((x) => x.timed), { seenIds: seen, firstOfSession: false });
     if (plan.mode === 'summary') {
@@ -343,13 +343,43 @@ const loadApp = async () => {
     render();
     runToasts();
     syncPhonePush();
+    return true;
   } catch (error) {
-    if (error.stale) return;
-    if (error.mismatch) { accountChanged(); return; }
+    if (error.stale) return false;
+    if (error.mismatch) { accountChanged(); return false; }
     if (error.status === 401) { endSession(); renderAuth(); }
     else { if (!state.user) renderAuth(); toast(error.message, 'danger'); }
+    return false;
   }
   finally { isLoading = false; }
+};
+
+// Header refresh button (site, desktop and phone all share this topbar): reloads
+// every list from the server while keeping the current page, branch, scroll,
+// open modals and anything already typed into the page's fields.
+const snapshotFieldValues = () => [...app.querySelectorAll('input[id], select[id], textarea[id]')].map((field) => [field.id, field.value]);
+const restoreFieldValues = (saved) => {
+  for (const [id, value] of saved) {
+    const field = document.getElementById(id);
+    if (field && 'value' in field && field.closest('#app')) field.value = value;
+  }
+};
+let refreshingFromHeader = false;
+const refreshDataFromHeader = async () => {
+  if (refreshingFromHeader || isLoading) return;
+  refreshingFromHeader = true;
+  const button = document.getElementById('refreshData');
+  button?.classList.add('loading');
+  button?.setAttribute('disabled', '');
+  const saved = snapshotFieldValues();
+  try {
+    const ok = await loadApp();
+    if (ok) { restoreFieldValues(saved); toast('הנתונים רועננו', 'success'); }
+  } finally {
+    refreshingFromHeader = false;
+    document.getElementById('refreshData')?.classList.remove('loading');
+    document.getElementById('refreshData')?.removeAttribute('disabled');
+  }
 };
 const statusText = (status) => ({ Valid: 'בתוקף', Expiring_Soon: 'לקראת פקיעה', Expired: 'פג תוקף' }[status] || status);
 const statusClass = (status) => ({ Valid: 'good', Expiring_Soon: 'warning', Expired: 'danger' }[status] || 'neutral');
@@ -369,9 +399,10 @@ const renderHeader = () => {
   const navItem = (page, label, icon, count, dot) => `<button data-page="${page}" class="${state.page === page ? 'selected' : ''}"${state.page === page ? ' aria-current="page"' : ''}><svg class="nav-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${count ? `<b class="nav-count" aria-label="${count} ממתינים">${count}</b>` : ''}${dot ? `<b class="nav-dot" aria-label="${dot} משימות הושלמו על ידי הצוות">${dot}</b>` : ''}</button>`;
   const isAdminUser = state.user.role === 'Admin';
   const openTasks = state.tasks.filter((task) => task.status !== 'Done').length;
-  headerActions.innerHTML = `<nav class="nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks, unseenTaskCompletions())}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
+  headerActions.innerHTML = `<nav class="nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks, unseenTaskCompletions())}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="refreshData" title="רענון נתונים" aria-label="רענון נתונים"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
   headerActions.querySelectorAll('[data-page]').forEach((button) => button.onclick = () => { state.page = button.dataset.page; state.branchId = null; render(); });
-  document.getElementById('logout').onclick = async () => { if (authTransition) return; authTransition = true; try { if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להתנתק שוב בעוד רגע.', 'danger'); return; } sessionGen++; renewing = null; try { await api('/api/auth/logout', { method: 'POST' }); } catch {} endSession(); renderAuth(); } finally { authTransition = false; } };
+  document.getElementById('refreshData').onclick = () => refreshDataFromHeader();
+  document.getElementById('logout').onclick = async () => { if (authTransition) return; authTransition = true; try { if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להתנתק שוב בעוד רגע.', 'danger'); return; } sessionGen++; renewing = null; try { await api('/api/auth/logout', androidShell ? { method: 'POST', body: JSON.stringify({ shell: 'android', refreshToken: storedShellRefresh() }) } : { method: 'POST' }); } catch {} endSession(); renderAuth(); } finally { authTransition = false; } };
   renderMobileNav();
 };
 // Phone-width bottom navigation (shown by CSS only at <=620px; desktop keeps the top nav).
@@ -1121,9 +1152,9 @@ const taskForm = (task = null, prefill = null, onSaved = null) => {
   // "כל המשתמשים" for the whole team. Loads the managed users lazily.
   if (!task && state.user.role === 'Admin') {
     const box = m.wrap.querySelector('#assignBox');
-    api('/api/users').then((users) => {
+    api('/api/tasks/assignable-users').then((users) => {
       if (!box || !users.length) { if (box) box.hidden = true; return; }
-      box.innerHTML = `<legend>להקצות את המשימה?</legend><label class="check-row"><input type="checkbox" name="assignAll" value="1"> כל המשתמשים</label>${users.map((u) => `<label class="check-row"><input type="checkbox" name="assignee" value="${u._id}"> ${esc(u.name)}</label>`).join('')}<small class="muted">בחירה ריקה משאירה את המשימה אצלך.</small>`;
+      box.innerHTML = `<legend>להקצות את המשימה?</legend><label class="check-row"><input type="checkbox" name="assignAll" value="1"> כל המשתמשים</label>${users.map((u) => `<label class="check-row"><input type="checkbox" name="assignee" value="${u._id}"> ${esc(u.name)}${u.isSelf ? ' (אני)' : ''}</label>`).join('')}<small class="muted">בחירה ריקה משאירה את המשימה אצלך.</small>`;
       box.hidden = false;
       const all = box.querySelector('[name=assignAll]');
       const each = [...box.querySelectorAll('[name=assignee]')];
@@ -1769,6 +1800,13 @@ const flashRow = (selector) => {
   setTimeout(() => row.classList.remove('row-flash'), 4000);
 };
 setInterval(() => { if (state.user) loadApp(); }, 10 * 60 * 1000);
+// Desktop only: a light tasks poll so assignment and completion toasts (and the
+// manager's red dot) land within about a minute instead of waiting for the
+// 10-minute refresh. The phone gets the real pushes; this is the desktop stand-in.
+setInterval(async () => {
+  if (!state.user || !window.electronAPI || isLoading) return;
+  try { state.tasks = await api('/api/tasks'); renderHeader(); runToasts(); } catch { /* a skipped poll retries in a minute */ }
+}, 60 * 1000);
 let lastDueCount = -1;
 setInterval(() => { if (!state.user) return; runToasts(); if (state.user.role === 'Manager') { const n = dueTaskAlerts().length; if (lastDueCount !== -1 && n !== lastDueCount) render(); lastDueCount = n; } }, 60 * 1000);
 // Back online: renew the session and re-run whichever "ניסיון חוזר" panel is on screen, so the user does not have to find the button.

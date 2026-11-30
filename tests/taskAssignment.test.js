@@ -44,6 +44,55 @@ beforeAll(async () => {
 
 afterAll(async () => { await mongoose.disconnect(); if (mongoServer) await mongoServer.stop(); });
 
+
+describe('co-admin assignment (every admin can assign to anyone, including self and the owner)', () => {
+  let coToken; let coId;
+  beforeAll(async () => {
+    const email = `assign-co-${Date.now()}@example.com`;
+    await request(app).post('/api/users').set('Authorization', `Bearer ${adminToken}`).send({ name: 'CoAdmin', email, password: 'Password123', role: 'Admin' }).expect(201);
+    const login = await request(app).post('/api/users/login').send({ email, password: 'Password123' }).expect(200);
+    coToken = login.body.token;
+    coId = login.body.user?._id || login.body._id || login.body.id;
+  });
+
+  it('the assignable-users list holds every account user: owner, co-admin self, and managers', async () => {
+    const res = await request(app).get('/api/tasks/assignable-users').set('Authorization', `Bearer ${coToken}`).expect(200);
+    const ids = res.body.map((u) => String(u._id));
+    expect(ids).toContain(String(adminId));
+    expect(ids).toContain(String(managerId));
+    expect(ids).toContain(String(coId));
+    expect(res.body.find((u) => String(u._id) === String(coId))?.isSelf).toBe(true);
+    expect(res.body.find((u) => String(u._id) === String(adminId))?.isSelf).toBe(false);
+    await request(app).get('/api/tasks/assignable-users').set('Authorization', `Bearer ${managerToken}`).expect(403);
+  }, 30000);
+
+  it('the managed-users list now hides the caller, not the owner', async () => {
+    const res = await request(app).get('/api/users').set('Authorization', `Bearer ${coToken}`).expect(200);
+    const ids = res.body.map((u) => String(u._id));
+    expect(ids).toContain(String(adminId));
+    expect(ids).not.toContain(String(coId));
+  }, 30000);
+
+  it('a co-admin assigns to the owner, to a manager, and to herself (an own task)', async () => {
+    const toOwner = await request(app).post('/api/tasks').set('Authorization', `Bearer ${coToken}`)
+      .send({ title: 'משימה לבעל החשבון', assignees: [adminId] }).expect(201);
+    expect(String(toOwner.body.assignedTo?._id || toOwner.body.assignedTo)).toBe(String(adminId));
+    const toSelf = await request(app).post('/api/tasks').set('Authorization', `Bearer ${coToken}`)
+      .send({ title: 'משימה לעצמי', assignees: [coId] }).expect(201);
+    expect(toSelf.body.assignedTo ?? null).toBe(null);
+    // The owner assignment pushed; the self-assignment is an ordinary own task (no push).
+    expect(await PushDispatch.find({ key: `task-assign:${toOwner.body._id}` })).toHaveLength(1);
+    expect(await PushDispatch.find({ key: `task-assign:${toSelf.body._id}` })).toHaveLength(0);
+  }, 30000);
+
+  it('assignAll from a co-admin fans out to the owner too', async () => {
+    const created = await request(app).post('/api/tasks').set('Authorization', `Bearer ${coToken}`)
+      .send({ title: 'משימה לכולם מהמנהלת השותפה', assignAll: true }).expect(201);
+    const targets = created.body.map((t) => String(t.assignedTo?._id || t.assignedTo || ''));
+    expect(targets).toContain(String(adminId));
+  }, 30000);
+});
+
 describe('creating assigned tasks', () => {
   it('assigns to one user: the assignee sees it, others do not', async () => {
     const created = await request(app).post('/api/tasks').set('Authorization', `Bearer ${adminToken}`)

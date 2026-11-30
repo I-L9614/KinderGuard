@@ -10,6 +10,7 @@ const stub = (url, options) => {
   const p = String(url).split('?')[0];
   if (p === '/api/auth/refresh') return { token: `h.${btoa(JSON.stringify({ id: me?._id })).replace(/=+$/, '')}.s` };
   if (p === '/api/users/me') return me;
+  if (p === '/api/tasks/assignable-users') return users;
   if (p === '/api/users') return users;
   if (p === '/api/branches') return [{ _id: 'b1', name: 'גן א', address: '' }];
   if (p === '/api/license-types') return [];
@@ -39,6 +40,21 @@ const assignedTask = { _id: 't1', title: 'לסדר מחסן', status: 'To_Do', n
 const doneAssigned = { ...assignedTask, _id: 't2', status: 'Done', completedAt: '2026-11-30T06:00:00Z', editable: true, assignedTo: { _id: 'mgr1', name: 'דנה' } };
 
 describe('assigned tasks UI', () => {
+  it('a co-admin sees the account owner and herself in the recipient list', async () => {
+    users = [
+      { _id: 'admin1', name: 'איתמר לוי', role: 'Admin', isSelf: false },
+      { _id: 'co1', name: 'אנאל מעונות יום', role: 'Admin', isSelf: true },
+      { _id: 'mgr1', name: 'דנה', role: 'Manager', isSelf: false },
+    ];
+    tasks = [];
+    await boot({ _id: 'co1', name: 'אנאל מעונות יום', role: 'Admin' });
+    document.getElementById('newTask').click(); await flush();
+    const box = document.getElementById('assignBox');
+    expect(box.textContent).toContain('איתמר לוי');
+    expect(box.textContent).toContain('אנאל מעונות יום (אני)');
+    expect(box.textContent).toContain('דנה');
+  });
+
   it('the admin form offers recipients, and submitting picks assignees or everyone', async () => {
     users = [{ _id: 'mgr1', name: 'דנה' }, { _id: 'mgr2', name: 'נועה' }];
     tasks = [];

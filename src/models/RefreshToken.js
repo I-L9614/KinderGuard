@@ -15,6 +15,10 @@ const RefreshTokenSchema = new mongoose.Schema({
   replacedByToken: { type: String },
   revoked: { type: Boolean, default: false },
   revokedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  // 'eviction' marks tokens retired only by the active-session cap. Presenting
+  // one is an old device coming back, not a theft replay, so it must never
+  // trigger the revoke-everything response.
+  revokedReason: { type: String, enum: ['eviction'], required: false },
   expiresAt: { type: Date, required: true },
 }, { timestamps: true });
 

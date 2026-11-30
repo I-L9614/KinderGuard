@@ -9,7 +9,11 @@ import logger from '../utils/logger.js';
 export const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
 const REFRESH_TOKEN_TTL_MS = parseInt(process.env.REFRESH_TOKEN_TTL_MS || String(30 * 24 * 60 * 60 * 1000), 10);
-const REFRESH_TOKEN_LIMIT = parseInt(process.env.REFRESH_TOKEN_LIMIT || '5', 10);
+// Active sessions per user. Rotation keeps one active token per device, so this
+// is really a device cap: too low, and a sign-in on a sixth device evicts the
+// oldest device's token - and presenting that evicted token used to nuke every
+// session (the recurring "the app logged me out" report). 50 gives headroom.
+const REFRESH_TOKEN_LIMIT = parseInt(process.env.REFRESH_TOKEN_LIMIT || '50', 10);
 // Grace window that separates a legitimate concurrent-refresh race from a
 // replayed stolen token; see the refresh handler below.
 const REUSE_GRACE_MS = parseInt(process.env.REFRESH_REUSE_GRACE_MS || '30000', 10);
@@ -35,7 +39,7 @@ const createRefreshToken = async (userId, opts = {}) => {
   if (activeTokens.length > REFRESH_TOKEN_LIMIT) {
     const tokensToRevoke = activeTokens.slice(REFRESH_TOKEN_LIMIT);
     const ids = tokensToRevoke.map((t) => t._id);
-    await RefreshToken.updateMany({ _id: { $in: ids } }, { revoked: true });
+    await RefreshToken.updateMany({ _id: { $in: ids } }, { revoked: true, revokedReason: 'eviction' });
   }
 
   return doc;
@@ -50,7 +54,13 @@ const generateAccessToken = (user) => {
 };
 
 export const refreshToken = async (req, res) => {
-  const incoming = req.cookies?.refreshToken || req.body.refreshToken;
+  // The Android shell's own copy (sent in the body) is authoritative: its
+  // cookie jar is the unreliable half and can hold a stale, long-rotated
+  // cookie. Treating that cookie as the presented token misreads the shell's
+  // fresh session as a replay and nukes every session of the account, so on
+  // shell requests the body token wins. Browser clients only have the cookie.
+  const shellBody = req.body?.shell === 'android' && req.body.refreshToken ? String(req.body.refreshToken) : '';
+  const incoming = shellBody || req.cookies?.refreshToken || req.body.refreshToken;
   if (!incoming) {
     logger.info('refresh rejected: no token presented (cookie jar empty and no body token)');
     return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
@@ -100,6 +110,12 @@ export const refreshToken = async (req, res) => {
           return res.json(out);
         }
       }
+    }
+    if (tokenDoc.revokedReason === 'eviction') {
+      // Retired by the session cap on an old device: just refuse; the other
+      // sessions are untouched and the device simply signs in again.
+      logger.info(`refresh: evicted token presented for user ${tokenDoc.user}, refusing without revoking other sessions`);
+      return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
     }
     const revokedForMs = Date.now() - new Date(tokenDoc.updatedAt).getTime();
     if (revokedForMs > REUSE_GRACE_MS) {
@@ -169,7 +185,11 @@ export const stepUp = async (req, res) => {
 };
 
 export const logout = async (req, res) => {
-  const incoming = req.cookies?.refreshToken || req.body.refreshToken;
+  // Same precedence as the refresh handler: the Android shell's body copy
+  // names the real session; its cookie jar can hold a stale token, and
+  // revoking that one would leave the actual session alive after "logout".
+  const shellBody = req.body?.shell === 'android' && req.body.refreshToken ? String(req.body.refreshToken) : '';
+  const incoming = shellBody || req.cookies?.refreshToken || req.body.refreshToken;
   if (!incoming) {
     return res.status(204).send();
   }

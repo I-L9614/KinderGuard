@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planNativeToasts, resolveAlertTarget, alertToastPayload, summaryToastPayload, testToastPayloads } from '../frontend/nativeNotify.js';
+import { planNativeToasts, resolveAlertTarget, alertToastPayload, summaryToastPayload, testToastPayloads, taskEventAlertItems } from '../frontend/nativeNotify.js';
 
 const licenseAlert = (over = {}) => ({
   _id: 'lic1', kind: 'License', status: 'Open', triggerDays: 7,
@@ -106,5 +106,39 @@ describe('testToastPayloads (settings self-test fixtures)', () => {
     expect(resolveAlertTarget(permit.target, empty)).toEqual({ page: 'alerts' });
     expect(resolveAlertTarget(rent.target, empty)).toMatchObject({ page: 'rent' });
     expect(resolveAlertTarget(summary.target, empty)).toEqual({ page: 'alerts' });
+  });
+});
+
+describe('taskEventAlertItems (desktop assignment/completion toasts)', () => {
+  const assigned = { _id: 't1', title: 'לקנות חלב', status: 'To_Do', assignedTo: { _id: 'mgr1', name: 'דנה' }, createdBy: { _id: 'admin1', name: 'רותי' } };
+  const done = { ...assigned, _id: 't2', status: 'Done', completedAt: '2026-11-30T08:00:00Z' };
+  const own = { _id: 't3', title: 'משימה עצמית', status: 'To_Do', assignedTo: null, createdBy: { _id: 'admin1' } };
+
+  it('builds a one-time assignment item for the assignee only', () => {
+    const items = taskEventAlertItems([assigned, own], 'mgr1', false);
+    expect(items.map((i) => i._id)).toEqual(['task-assign-t1']);
+    expect(items[0]).toMatchObject({ kind: 'TaskAssigned', fromName: 'רותי', timed: true, status: 'Open' });
+    expect(taskEventAlertItems([assigned], 'admin1', true)).toEqual([]);
+  });
+
+  it('builds a completion item for the assigning admin, keyed by completion time', () => {
+    const items = taskEventAlertItems([done], 'admin1', true);
+    expect(items.map((i) => i._id)).toEqual(['task-done-t2-2026-11-30T08:00:00Z']);
+    expect(items[0]).toMatchObject({ kind: 'TaskDone', fromName: 'דנה', timed: true });
+    // A manager never gets completion items, and a redone task gets a fresh id.
+    expect(taskEventAlertItems([done], 'mgr1', false)).toEqual([]);
+    const redone = taskEventAlertItems([{ ...done, completedAt: '2026-11-30T09:00:00Z' }], 'admin1', true);
+    expect(redone[0]._id).not.toBe(items[0]._id);
+  });
+
+  it('payloads name the task and the other side, and route to the tasks page', () => {
+    const a = alertToastPayload({ _id: 'task-assign-t1', kind: 'TaskAssigned', title: 'לקנות חלב', fromName: 'רותי' }, helpers());
+    expect(a.title).toContain('הוקצתה לך משימה');
+    expect(a.body).toContain('רותי');
+    expect(resolveAlertTarget(a.target, stateFor())).toEqual({ page: 'tasks' });
+    const d = alertToastPayload({ _id: 'task-done-t2-x', kind: 'TaskDone', title: 'לקנות חלב', fromName: 'דנה' }, helpers());
+    expect(d.title).toContain('הושלמה');
+    expect(d.body).toContain('דנה');
+    expect(resolveAlertTarget(d.target, stateFor())).toEqual({ page: 'tasks' });
   });
 });

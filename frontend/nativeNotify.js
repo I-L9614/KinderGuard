@@ -52,6 +52,27 @@ export const dueTaskAlertItems = (tasks, now = new Date()) => {
   return out;
 };
 
+// Assignment-flow toasts for the desktop app: a task handed to me toasts once
+// (dedupe by task id), and a task I handed out toasts once when completed
+// (dedupe by task id + completion time, so a reopened-then-redone task toasts again).
+// Marked timed so they are not held to the 11:00 popup rule - they are the desktop's
+// stand-in for the phone's instant assignment/completion pushes.
+export const taskEventAlertItems = (tasks, meId, isAdmin) => {
+  const out = [];
+  for (const t of tasks || []) {
+    if (!t) continue;
+    const assignee = String(t.assignedTo?._id || t.assignedTo || '');
+    const creator = String(t.createdBy?._id || t.createdBy || '');
+    if (assignee && assignee === String(meId) && t.status !== 'Done') {
+      out.push({ _id: `task-assign-${t._id}`, kind: 'TaskAssigned', title: t.title, fromName: t.createdBy?.name || '', branchId: t.branchId, status: 'Open', timed: true });
+    }
+    if (isAdmin && assignee && creator === String(meId) && t.status === 'Done') {
+      out.push({ _id: `task-done-${t._id}-${t.completedAt || ''}`, kind: 'TaskDone', title: t.title, fromName: t.assignedTo?.name || '', branchId: t.branchId, status: 'Open', timed: true });
+    }
+  }
+  return out;
+};
+
 export const planNativeToasts = (alerts, { seenIds, firstOfSession }) => {
   const fresh = alerts.filter((item) => item.status === 'Open' && !seenIds.includes(item._id));
   if (!fresh.length) return { mode: 'none', items: [], count: 0, seen: [] };
@@ -66,6 +87,7 @@ export const planNativeToasts = (alerts, { seenIds, firstOfSession }) => {
 export const resolveAlertTarget = (target, state) => {
   if (!target || target.kind === 'Summary') return { page: 'alerts' };
   if (target.kind === 'Task' || target.kind === 'TaskReminder') return { page: 'alerts' };
+  if (target.kind === 'TaskAssigned' || target.kind === 'TaskDone') return { page: 'tasks' };
   if (target.kind === 'License') {
     const branchId = target.branchId?._id || target.branchId;
     const licenseId = target.licenseId?._id || target.licenseId || null;
@@ -90,6 +112,8 @@ export const alertToastPayload = (item, { typeName, branchName, date, money }) =
   const branchId = item.branchId?._id || item.branchId;
   if (item.kind === 'Task') return { title: 'KinderGuard · הגיע מועד משימה', body: `${item.title} · מועד יעד ${date(item.dueDate)}${item.dueTime ? ` ${item.dueTime}` : ''}`, target: { id: item._id, kind: 'Task' } };
   if (item.kind === 'TaskReminder') return { title: item.minutes === 30 ? 'KinderGuard · משימה בעוד חצי שעה' : 'KinderGuard · משימה בעוד שעה', body: `${item.title} · היום ב־${item.dueTime}`, target: { id: item._id, kind: 'TaskReminder' } };
+  if (item.kind === 'TaskAssigned') return { title: 'KinderGuard · הוקצתה לך משימה חדשה', body: `${item.title}${item.fromName ? ` · מאת ${item.fromName}` : ''}`, target: { id: item._id, kind: 'TaskAssigned' } };
+  if (item.kind === 'TaskDone') return { title: 'KinderGuard · משימה שהקצית הושלמה', body: `${item.title}${item.fromName ? ` · בוצע על ידי ${item.fromName}` : ''}`, target: { id: item._id, kind: 'TaskDone' } };
   if (item.kind === 'Rent') {
     const isSeries = ['month_before_series_end', 'week_before_series_end', 'series_end_day'].includes(item.rentTrigger);
     const name = item.branchName || branchName(item.branchId);

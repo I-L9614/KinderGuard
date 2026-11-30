@@ -105,9 +105,21 @@ export const createManagedUser = async (req, res) => {
   res.status(201).json({ id: user._id, name: user.name, email: user.email, role: user.role, accessibleBranches: user.accessibleBranches });
 };
 
+// Everyone in the account except the caller. Note the exclusion is the CALLER,
+// not the account owner: a co-admin (adminId -> the owner) must still see the
+// owner here, both for the team list and for task assignment.
 export const listManagedUsers = async (req, res) => {
-  const users = await User.find({ adminId: getAdminId(req.user), _id: { $ne: getAdminId(req.user) } }).select('name email role aiEnabled accessibleBranches createdAt').populate('accessibleBranches', 'name');
+  const users = await User.find({ adminId: getAdminId(req.user), _id: { $ne: req.user._id } }).select('name email role aiEnabled accessibleBranches createdAt').populate('accessibleBranches', 'name');
   res.json(users);
+};
+
+// Recipients for task assignment: every user in the account INCLUDING the
+// caller (assigning to yourself keeps the task as your own) and the owner,
+// regardless of branch access. The task form's picker reads this list.
+export const listAssignableUsers = async (req, res) => {
+  const adminId = getAdminId(req.user);
+  const users = await User.find({ $or: [{ _id: adminId }, { adminId }] }).select('name role').sort({ name: 1 });
+  res.json(users.map((u) => ({ _id: u._id, name: u.name, role: u.role, isSelf: String(u._id) === String(req.user._id) })));
 };
 
 export const loginUser = async (req, res) => {

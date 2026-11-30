@@ -1,7 +1,8 @@
 import express from 'express';
 import { body, param, query } from 'express-validator';
-import { protect } from '../middleware/authMiddleware.js';
+import { protect, authorizeRoles } from '../middleware/authMiddleware.js';
 import { listTasks, createTask, updateTask, deleteTask, markTasksViewed } from '../controllers/taskController.js';
+import { listAssignableUsers } from '../controllers/userController.js';
 import { handleValidation } from '../middleware/validationMiddleware.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 
@@ -21,6 +22,7 @@ router.post('/', asyncHandler(protect), [
   handleValidation,
 ], asyncHandler(createTask));
 router.post('/viewed', asyncHandler(protect), asyncHandler(markTasksViewed));
+router.get('/assignable-users', asyncHandler(protect), authorizeRoles('Admin'), asyncHandler(listAssignableUsers));
 router.patch('/:id', asyncHandler(protect), [
   param('id').isMongoId(),
   body('title').optional().isString().trim().isLength({ min: 1, max: 200 }),

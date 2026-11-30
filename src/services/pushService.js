@@ -28,7 +28,11 @@ const ensureConfigured = () => {
   return true;
 };
 
-const defaultSend = (subscription, body) => webpush.sendNotification(subscription, body);
+// High urgency maps to FCM high priority, so Android delivers immediately even
+// from Doze/battery saving (normal priority was seen deferred until the device
+// woke). One hour of retries is plenty for alerts that go stale quickly.
+const SEND_OPTIONS = { TTL: 3600, urgency: 'high' };
+const defaultSend = (subscription, body) => webpush.sendNotification(subscription, body, SEND_OPTIONS);
 
 // Sends one payload to every subscription of the given users. Dead endpoints
 // (404/410 from the push service) are unsubscribed so they stop failing.
