@@ -53,6 +53,7 @@ export const AI_CAPABILITIES = {
   'POST /api/rent/payments/:id/cleared': { status: 'built', tier: 'normal' },
   'GET /api/tasks': { status: 'built', tier: 'normal' },
   'POST /api/tasks': { status: 'built', tier: 'normal' },
+  'POST /api/tasks/viewed': { status: 'excluded', tier: 'normal' }, // UI badge marker, not an AI action
   'PATCH /api/tasks/:id': { status: 'built', tier: 'normal' },
   'DELETE /api/tasks/:id': { status: 'built', tier: 'sensitive' },
   'POST /api/users/login': { status: 'excluded', tier: 'security' },

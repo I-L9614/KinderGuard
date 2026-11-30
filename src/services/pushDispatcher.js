@@ -21,6 +21,19 @@ const HELPERS = { typeName, branchName, date, money };
 const ALERTS_URL = '/?page=alerts';
 const TASKS_URL = '/?page=tasks';
 
+// Immediate one-off push for task events (assignment, completion), with the
+// same once-only guarantee as the scheduled alerts: PushDispatch dedupe first,
+// then send, then mark. Exported for the task controller and AI actions.
+export const pushTaskEvent = async (key, userIds, payload, send) => {
+  const done = await alreadyDispatched([key]);
+  if (done.has(key)) return { pushed: 0 };
+  const ids = userIds.map((id) => String(id));
+  if (!ids.length) return { pushed: 0 };
+  await pushToUsers(ids, payload, send);
+  await markDispatched([key], 'task');
+  return { pushed: ids.length };
+};
+
 const alreadyDispatched = async (keys) => {
   if (!keys.length) return new Set();
   const rows = await PushDispatch.find({ key: { $in: keys } }).select('key');
@@ -96,7 +109,7 @@ const dispatchTaskAlerts = async (now, send) => {
   const windowOpen = popupWindowOpen(now);
   const byUser = new Map();
   for (const task of tasks) {
-    const uid = String(task.createdBy);
+    const uid = String(task.assignedTo || task.createdBy); // reminders go to the task owner: the assignee, else the creator
     if (!byUser.has(uid)) byUser.set(uid, []);
     byUser.get(uid).push(task);
   }

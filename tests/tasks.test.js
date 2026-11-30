@@ -67,9 +67,10 @@ describe('Task visibility and ownership', () => {
   it('only the creator can update a task, not even the admin', async () => {
     const managerToken = await createManager([branchA._id]);
     const task = (await createTask(managerToken)).body;
-    await request(app).patch(`/api/tasks/${task._id}`).set('Authorization', `Bearer ${adminToken}`).send({ status: 'Done' }).expect(403);
+    // Others' own tasks are now invisible, not just read-only: 404, not 403.
+    await request(app).patch(`/api/tasks/${task._id}`).set('Authorization', `Bearer ${adminToken}`).send({ status: 'Done' }).expect(404);
     const otherManager = await createManager([branchA._id]);
-    await request(app).patch(`/api/tasks/${task._id}`).set('Authorization', `Bearer ${otherManager}`).send({ status: 'Done' }).expect(403);
+    await request(app).patch(`/api/tasks/${task._id}`).set('Authorization', `Bearer ${otherManager}`).send({ status: 'Done' }).expect(404);
     const updated = await request(app).patch(`/api/tasks/${task._id}`).set('Authorization', `Bearer ${managerToken}`).send({ status: 'Done' }).expect(200);
     expect(updated.body.status).toBe('Done');
     expect(updated.body.completedAt).toBeTruthy();
@@ -80,7 +81,7 @@ describe('Task visibility and ownership', () => {
   it('only the creator can delete a task', async () => {
     const managerToken = await createManager([branchA._id]);
     const task = (await createTask(managerToken)).body;
-    await request(app).delete(`/api/tasks/${task._id}`).set('Authorization', `Bearer ${adminToken}`).expect(403);
+    await request(app).delete(`/api/tasks/${task._id}`).set('Authorization', `Bearer ${adminToken}`).expect(404); // invisible to non-owners
     await request(app).delete(`/api/tasks/${task._id}`).set('Authorization', `Bearer ${managerToken}`).expect(200);
     await request(app).get(`/api/tasks`).set('Authorization', `Bearer ${managerToken}`).expect(200).then((res) => {
       expect(res.body.find((item) => item._id === task._id)).toBeUndefined();

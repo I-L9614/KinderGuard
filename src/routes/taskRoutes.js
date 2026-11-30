@@ -1,7 +1,7 @@
 import express from 'express';
 import { body, param, query } from 'express-validator';
 import { protect } from '../middleware/authMiddleware.js';
-import { listTasks, createTask, updateTask, deleteTask } from '../controllers/taskController.js';
+import { listTasks, createTask, updateTask, deleteTask, markTasksViewed } from '../controllers/taskController.js';
 import { handleValidation } from '../middleware/validationMiddleware.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 
@@ -15,8 +15,12 @@ router.post('/', asyncHandler(protect), [
   body('dueDate').optional({ nullable: true }).isISO8601(),
   body('dueTime').optional({ nullable: true }).custom((v) => v === '' || v === null || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)).withMessage('שעת יעד לא תקינה'),
   body('branchId').optional({ nullable: true }).isMongoId(),
+  body('assignees').optional().isArray().withMessage('רשימת נמענים לא תקינה'),
+  body('assignees.*').optional().isMongoId().withMessage('נמען לא תקין'),
+  body('assignAll').optional().isBoolean().withMessage('assignAll חייב להיות בוליאני'),
   handleValidation,
 ], asyncHandler(createTask));
+router.post('/viewed', asyncHandler(protect), asyncHandler(markTasksViewed));
 router.patch('/:id', asyncHandler(protect), [
   param('id').isMongoId(),
   body('title').optional().isString().trim().isLength({ min: 1, max: 200 }),

@@ -15,6 +15,8 @@ const taskSchema = new mongoose.Schema({
   completedAt: { type: Date, default: null },
   // set only when created from a confirmed AI proposal; the unique index makes that create idempotent
   aiProposalId: { type: mongoose.Schema.Types.ObjectId, default: undefined },
+  // Manager-assigned tasks: the user the task was given to. null = the creator's own task (legacy default; no backfill needed).
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true });
 taskSchema.index({ aiProposalId: 1 }, { unique: true, partialFilterExpression: { aiProposalId: { $type: 'objectId' } } });
 

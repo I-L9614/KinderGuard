@@ -6,6 +6,8 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import Task from '../models/Task.js';
 import Branch from '../models/Branch.js';
 import AiProposal from '../models/AiProposal.js';
+import { ownedTasksFilter } from '../utils/taskScope.js';
+import { pushTaskEvent } from '../services/pushDispatcher.js';
 import User from '../models/User.js';
 import { requireStepUp, refundStepUpGrant } from '../utils/stepUp.js';
 import { RENT_ACTIONS, runRentController } from './rentActions.js';
@@ -117,9 +119,12 @@ const execute = async (user, adminId, doc, extra = {}) => {
   }
   const task = await Task.findOne({ _id: a.taskId, adminId });
   if (!task) throw fail(404, 'המשימה לא נמצאה');
-  if (String(task.createdBy) !== String(user._id)) throw fail(403, 'רק מי שפתח את המשימה יכול לעדכן אותה.');
+  const isTaskCreator = String(task.createdBy) === String(user._id);
+  const isTaskAssignee = task.assignedTo && String(task.assignedTo) === String(user._id);
+  if (!isTaskCreator && !(isTaskAssignee && a.type === 'close_task')) throw fail(403, 'רק מי שפתח את המשימה יכול לעדכן אותה.');
   if (task.title !== a.currentTitle || task.status !== a.currentStatus) throw fail(409, 'המשימה השתנתה מאז ההצעה. בקשו הצעה חדשה.');
   if (a.type === 'delete_task') { await Task.deleteOne({ _id: task._id }); return { taskId: String(task._id), deleted: true }; }
+  const wasDone = task.status === 'Done';
   if (a.type === 'close_task') { task.status = 'Done'; task.completedAt = new Date(); }
   else { if (a.title !== undefined) task.title = a.title; if (a.notes !== undefined) task.notes = a.notes; if (a.dueDate || a.dueTime) {
     const key = (d, t) => `${d ? new Date(d).toISOString().slice(0, 10) : ''}|${t || ''}`;
@@ -129,6 +134,14 @@ const execute = async (user, adminId, doc, extra = {}) => {
     if (key(task.dueDate, task.dueTime) !== before) task.dueSetAt = new Date();
   } }
   await task.save();
+  if (!wasDone && task.status === 'Done' && task.assignedTo && String(task.createdBy) !== String(task.assignedTo)) {
+    await pushTaskEvent(`task-done:${task._id}`, [task.createdBy], {
+      title: 'משימה הושלמה',
+      body: `${user.name || 'משתמש'} סיימ/ה: ${task.title}`,
+      url: '/?page=tasks',
+      tag: 'topic:tasks',
+    });
+  }
   return { taskId: String(task._id) };
 };
 
@@ -138,7 +151,7 @@ export const createTaskActionsRouter = ({ client }) => {
     [body('prompt').isString().trim().isLength({ min: 1, max: 2000 }), handleValidation],
     asyncHandler(async (req, res) => {
       const adminId = getAdminId(req.user);
-      const tasks = await Task.find({ adminId, createdBy: req.user._id, status: { $ne: 'Done' } }).sort({ createdAt: -1 }).limit(MAX_TASKS).select('title notes status dueDate branchId').lean();
+      const tasks = await Task.find({ adminId, ...ownedTasksFilter(req.user._id), status: { $ne: 'Done' } }).sort({ createdAt: -1 }).limit(MAX_TASKS).select('title notes status dueDate branchId').lean();
       const branchFilter = req.user.role === 'Admin' ? { adminId } : { adminId, _id: { $in: req.user.accessibleBranches || [] } };
       const branches = await Branch.find(branchFilter).select('name').lean();
       const context = {

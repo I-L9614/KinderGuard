@@ -17,6 +17,8 @@ const userSchema = new mongoose.Schema({
   accessibleBranches: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Branch' }],
   // AI worker access. Off by default; an admin sets it when creating a user.
   aiEnabled: { type: Boolean, default: false },
+  // last time the manager opened the tasks tab; powers the unseen-completions badge
+  lastTasksViewedAt: { type: Date, default: null },
   // Bumped atomically with every password write (see passwordResetController).
   // Access JWTs carry the version they were issued under; protect rejects a
   // stale version, so a password reset kills live access tokens immediately.

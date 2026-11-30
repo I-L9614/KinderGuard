@@ -4,6 +4,7 @@ import { protect, authorizeRoles } from '../middleware/authMiddleware.js';
 import { handleValidation } from '../middleware/validationMiddleware.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import Branch from '../models/Branch.js';
+import { ownedTasksFilter } from '../utils/taskScope.js';
 import License from '../models/License.js';
 import LicenseType from '../models/LicenseType.js';
 import { rentSummary, periodAmount } from '../controllers/rentController.js';
@@ -209,7 +210,7 @@ export const runReport = async (user, { report, days, branch: branchText, type: 
     return rows.slice(0, 100).map((b) => ({ branch: b.name, ...(filtering || user.role === 'Admin' ? { status: label[b.status || 'Active'] || b.status, ...(user.role === 'Admin' ? { payer: b.authorityId ? (an.get(String(b.authorityId)) || '') : 'ללא' } : {}), manager: b.managerName || '', phone: b.phone || '', address: b.address || '', ...(b.maxChildren != null ? { children: `ילדים: ${b.maxChildren}` } : {}) } : {}) }));
   }
   if (report === 'tasks_overdue') {
-    const t = await Task.find({ adminId, createdBy: user._id, status: { $ne: 'Done' }, dueDate: { $lt: now } }).sort({ dueDate: 1 }).limit(50).select('title dueDate branchId').lean();
+    const t = await Task.find({ adminId, ...ownedTasksFilter(user._id), status: { $ne: 'Done' }, dueDate: { $lt: now } }).sort({ dueDate: 1 }).limit(50).select('title dueDate branchId').lean();
     return t.map((x) => ({ title: x.title, dueDate: day(x.dueDate), branch: nameOf.get(String(x.branchId)) || '' }));
   }
   if (report === 'rent_active_totals') {

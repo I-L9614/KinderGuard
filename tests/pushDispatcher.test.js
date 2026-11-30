@@ -163,3 +163,38 @@ describe('dispatchDuePushes - task reminders (personal)', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('assigned tasks', () => {
+  it('sends the reminder of an assigned task to the assignee, not the creator', async () => {
+    await subscribe(manager, 1);
+    await subscribe(admin, 1);
+    await Task.create({
+      adminId: admin._id,
+      createdBy: admin._id,
+      assignedTo: manager._id,
+      title: 'להעביר רשימת מטלות',
+      dueDate: new Date('2026-11-29T00:00:00Z'),
+      dueTime: '08:30',
+      dueSetAt: new Date('2026-11-20T08:00:00Z'),
+    });
+    const { calls, send } = collect();
+    const result = await dispatchDuePushes({ now: BEFORE_11, send });
+    expect(result.taskPushed).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].endpoint).toBe(`https://push.example.com/${manager._id}-1`);
+  });
+
+  it('pushTaskEvent pushes once per key and tags the tasks topic', async () => {
+    await subscribe(manager, 1);
+    const { pushTaskEvent } = await import('../src/services/pushDispatcher.js');
+    const { calls, send } = collect();
+    const payload = { title: 'משימה חדשה', body: 'הוקצתה לך משימה: בדיקה', url: '/?page=tasks', tag: 'topic:tasks' };
+    const first = await pushTaskEvent('task-assign:one', [manager._id], payload, send);
+    const again = await pushTaskEvent('task-assign:one', [manager._id], payload, send);
+    expect(first.pushed).toBe(1);
+    expect(again.pushed).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].payload.tag).toBe('topic:tasks');
+    expect(calls[0].payload.url).toBe('/?page=tasks');
+  });
+});

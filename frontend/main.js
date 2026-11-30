@@ -358,12 +358,18 @@ const typeName = (id) => state.types.find((t) => t._id === (id?._id || id))?.nam
 // A branch user (role Manager) is alerted only about tasks he created himself whose due day has arrived.
 // License and rent reminders belong to the system admin. The task deadline is a calendar day (Israel time).
 const dueTaskAlerts = () => state.tasks.filter((t) => taskDeadlineArrived(t));
+const meId = () => String(state.user?._id || state.user?.id || '');
+const isAssignedToMe = (task) => Boolean(task.assignedTo) && String(task.assignedTo?._id || task.assignedTo) === meId();
+// Completed assigned tasks the manager has not opened the tasks tab for yet (red dot).
+const unseenTaskCompletions = () => state.user?.role === 'Admin'
+  ? state.tasks.filter((task) => task.status === 'Done' && task.assignedTo && String(task.createdBy?._id || task.createdBy) === meId() && new Date(task.completedAt || 0) > new Date(state.user.lastTasksViewedAt || 0)).length
+  : 0;
 const currentAlerts = () => (state.user?.role === 'Manager' ? dueTaskAlerts().map((t) => ({ _id: `task-${t._id}`, kind: 'Task', status: 'Open' })) : state.alerts.filter((a) => ['Open', 'In_Progress'].includes(a.status)));
 const renderHeader = () => {
-  const navItem = (page, label, icon, count) => `<button data-page="${page}" class="${state.page === page ? 'selected' : ''}"${state.page === page ? ' aria-current="page"' : ''}><svg class="nav-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${count ? `<b class="nav-count" aria-label="${count} ממתינים">${count}</b>` : ''}</button>`;
+  const navItem = (page, label, icon, count, dot) => `<button data-page="${page}" class="${state.page === page ? 'selected' : ''}"${state.page === page ? ' aria-current="page"' : ''}><svg class="nav-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${count ? `<b class="nav-count" aria-label="${count} ממתינים">${count}</b>` : ''}${dot ? `<b class="nav-dot" aria-label="${dot} משימות הושלמו על ידי הצוות">${dot}</b>` : ''}</button>`;
   const isAdminUser = state.user.role === 'Admin';
   const openTasks = state.tasks.filter((task) => task.status !== 'Done').length;
-  headerActions.innerHTML = `<nav class="nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks)}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
+  headerActions.innerHTML = `<nav class="nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks, unseenTaskCompletions())}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
   headerActions.querySelectorAll('[data-page]').forEach((button) => button.onclick = () => { state.page = button.dataset.page; state.branchId = null; render(); });
   document.getElementById('logout').onclick = async () => { if (authTransition) return; authTransition = true; try { if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להתנתק שוב בעוד רגע.', 'danger'); return; } sessionGen++; renewing = null; try { await api('/api/auth/logout', { method: 'POST' }); } catch {} endSession(); renderAuth(); } finally { authTransition = false; } };
   renderMobileNav();
@@ -389,10 +395,10 @@ const renderMobileNav = () => {
   const isAdmin = state.user.role === 'Admin';
   const alertCount = currentAlerts().length;
   const taskCount = state.tasks.filter((task) => task.status !== 'Done').length;
-  const tab = (page, label, count) => `<button data-mpage="${page}" class="${state.page === page ? 'selected' : ''}" ${state.page === page ? 'aria-current="page"' : ''}><i>${navIcon(page)}</i><span>${label}</span>${count ? `<em aria-label="${count} ממתינים">${count}</em>` : ''}</button>`;
+  const tab = (page, label, count, dot) => `<button data-mpage="${page}" class="${state.page === page ? 'selected' : ''}" ${state.page === page ? 'aria-current="page"' : ''}><i>${navIcon(page)}</i><span>${label}</span>${count ? `<em aria-label="${count} ממתינים">${count}</em>` : ''}${dot ? `<em class="nav-dot" aria-label="${dot} משימות הושלמו על ידי הצוות">${dot}</em>` : ''}</button>`;
   const moreItems = [['rent', 'שכירות'], ['report', 'דוחות'], ['settings', 'הגדרות וצוות']];
   const moreActive = moreItems.some(([page]) => state.page === page);
-  host.innerHTML = `<nav class="mobile-tabbar" aria-label="ניווט ראשי">${tab('branches', 'סניפים')}${tab('alerts', 'התראות', alertCount)}${tab('tasks', 'משימות', taskCount)}${state.user.aiEnabled ? tab('ai', 'עוזר AI') : ''}${isAdmin ? `<button id="mobileMore" class="${moreActive ? 'selected' : ''}" aria-haspopup="true" aria-expanded="false"><i>${navIcon('more')}</i><span>עוד</span></button>` : ''}</nav>${isAdmin ? `<div class="mobile-more" id="mobileMoreSheet" hidden>${moreItems.map(([page, label]) => `<button data-mpage="${page}" class="${state.page === page ? 'selected' : ''}"><i>${navIcon(page)}</i>${label}</button>`).join('')}</div>` : ''}`;
+  host.innerHTML = `<nav class="mobile-tabbar" aria-label="ניווט ראשי">${tab('branches', 'סניפים')}${tab('alerts', 'התראות', alertCount)}${tab('tasks', 'משימות', taskCount, unseenTaskCompletions())}${state.user.aiEnabled ? tab('ai', 'עוזר AI') : ''}${isAdmin ? `<button id="mobileMore" class="${moreActive ? 'selected' : ''}" aria-haspopup="true" aria-expanded="false"><i>${navIcon('more')}</i><span>עוד</span></button>` : ''}</nav>${isAdmin ? `<div class="mobile-more" id="mobileMoreSheet" hidden>${moreItems.map(([page, label]) => `<button data-mpage="${page}" class="${state.page === page ? 'selected' : ''}"><i>${navIcon(page)}</i>${label}</button>`).join('')}</div>` : ''}`;
   const sheet = document.getElementById('mobileMoreSheet');
   const moreButton = document.getElementById('mobileMore');
   const closeSheet = () => { if (sheet) sheet.hidden = true; moreButton?.setAttribute('aria-expanded', 'false'); };
@@ -1057,6 +1063,11 @@ const renderTasks = async () => {
   let tasks;
   try { tasks = await api(`/api/tasks${isTeam ? '?scope=all' : ''}`); } catch (error) { if (error.stale) return; app.innerHTML = `<section class="panel"><h3>לא ניתן לטעון את המשימות</h3><p>${esc(error.message)}</p><button class="secondary" id="retryTasks">ניסיון חוזר</button>${retryNote()}</section>`; document.getElementById('retryTasks').onclick = markRetry(renderTasks); return; }
   if (!isTeam) state.tasks = tasks;
+  // Opening the tab clears the unseen-completions dot, now and on the server.
+  if (!isTeam && unseenTaskCompletions() > 0) {
+    state.user.lastTasksViewedAt = new Date().toISOString();
+    api('/api/tasks/viewed', { method: 'POST' }).catch(() => {});
+  }
   renderHeader();
   const filtered = state.taskFilter === 'all' ? tasks : tasks.filter((task) => task.status === state.taskFilter);
   const ordered = [...filtered].sort((a, b) => {
@@ -1084,20 +1095,48 @@ const taskRow = (task) => {
   const overdue = task.dueDate && !done && new Date(task.dueDate) < israelToday();
   const branch = task.branchId ? branchName(task.branchId) : 'כל הסניפים';
   const creator = task.createdBy?.name || '';
-  const meta = done
+  // The assignee moves the status; everything else stays with the creator.
+  const canToggle = task.editable || isAssignedToMe(task);
+  const assigneeName = task.assignedTo?.name || '';
+  const assignedByMe = task.editable && Boolean(task.assignedTo);
+  const assignedToMe = isAssignedToMe(task) && String(task.createdBy?._id || task.createdBy) !== meId();
+  let meta;
+  if (assignedByMe) meta = done
+    ? `הושלמה על ידי ${esc(assigneeName)} · ${date(task.completedAt)}`
+    : `הוקצתה ל־${esc(assigneeName)} · ${esc(branch)}${task.dueDate ? ` · עד ${date(task.dueDate)}` : ''}`;
+  else if (assignedToMe) meta = done
+    ? `הוקצתה על ידי המנהלת · בוצע ${date(task.completedAt)}`
+    : `הוקצתה על ידי המנהלת · ${esc(branch)}${task.dueDate ? ` · עד ${date(task.dueDate)}` : ''}`;
+  else meta = done
     ? `${creator ? `נוצר על ידי ${esc(creator)} · ` : ''}בוצע ${date(task.completedAt)}`
     : `${creator ? `נוצר על ידי ${esc(creator)} · ` : ''}${esc(branch)}${task.dueDate ? ` · עד ${date(task.dueDate)}` : ''}`;
-  return `<article class="task-row"><button class="task-check${done ? ' done' : ''}${task.editable ? '' : ' readonly'}" ${task.editable ? `data-task-toggle="${task._id}" data-done="${done ? 1 : 0}"` : 'disabled'} title="${task.editable ? (done ? 'סימון כלביצוע' : 'סימון כבוצע') : 'צפייה בלבד - רק מי שפתח את המשימה מעדכן אותה'}" aria-label="${done ? 'סמנו כלביצוע' : 'סמנו כבוצע'}">${done ? '✓' : ''}</button><div class="task-main"><strong>${esc(task.title)}</strong><small class="${overdue ? 'task-overdue' : ''}">${meta}${overdue ? ' · באיחור' : ''}${task.notes ? ` · ${esc(task.notes)}` : ''}</small></div><span class="status-pill ${taskStatusClass(task.status)}">${taskStatusText(task.status)}</span>${task.editable ? `<span class="task-actions"><button class="icon-button" data-task-edit="${task._id}" title="עריכת משימה" aria-label="עריכה">✎</button><button class="icon-button branch-delete" data-task-delete="${task._id}" title="מחיקת משימה" aria-label="מחיקה">🗑</button></span>` : ''}</article>`;
+  return `<article class="task-row"><button class="task-check${done ? ' done' : ''}${canToggle ? '' : ' readonly'}" ${canToggle ? `data-task-toggle="${task._id}" data-done="${done ? 1 : 0}"` : 'disabled'} title="${canToggle ? (done ? 'סימון כלביצוע' : 'סימון כבוצע') : 'צפייה בלבד - רק מי שפתח את המשימה מעדכן אותה'}" aria-label="${done ? 'סמנו כלביצוע' : 'סמנו כבוצע'}">${done ? '✓' : ''}</button><div class="task-main"><strong>${esc(task.title)}</strong><small class="${overdue ? 'task-overdue' : ''}">${meta}${overdue ? ' · באיחור' : ''}${task.notes ? ` · ${esc(task.notes)}` : ''}</small></div><span class="status-pill ${taskStatusClass(task.status)}">${taskStatusText(task.status)}</span>${task.editable ? `<span class="task-actions"><button class="icon-button" data-task-edit="${task._id}" title="עריכת משימה" aria-label="עריכה">✎</button><button class="icon-button branch-delete" data-task-delete="${task._id}" title="מחיקת משימה" aria-label="מחיקה">🗑</button></span>` : ''}</article>`;
 };
 
 const taskForm = (task = null, prefill = null, onSaved = null) => {
   const initialDue = task?.dueDate || prefill?.dueDate;
   const initialBranch = String(task?.branchId?._id || task?.branchId || prefill?.branchId || '');
-  const m = modal(task ? 'עריכת משימה' : 'משימה חדשה', `<form id="taskForm" class="form-grid"><label>כותרת המשימה<input name="title" required maxlength="200" value="${esc(task?.title ?? prefill?.title ?? '')}"></label><label>הערות (לא חובה)<input name="notes" maxlength="2000" value="${esc(task?.notes ?? prefill?.notes ?? '')}"></label><div class="two-col"><label>תאריך יעד (לא חובה)<input name="dueDate" type="date" value="${initialDue ? new Date(initialDue).toISOString().slice(0, 10) : ''}"></label><label>שעת יעד (לא חובה)<input name="dueTime" type="time" value="${esc(task?.dueTime || '')}"></label><label>סניף<select name="branchId"><option value="">כל הסניפים</option>${state.branches.map((branch) => `<option value="${branch._id}"${initialBranch === String(branch._id) ? ' selected' : ''}>${esc(branch.name)}</option>`).join('')}</select></label></div>${task ? `<label>סטטוס<select name="status">${taskFilters.slice(1).map(([value, label]) => `<option value="${value}"${task.status === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>` : ''}<button class="primary">${task ? 'שמירת שינויים' : 'יצירת משימה'}</button></form>`);
+  const m = modal(task ? 'עריכת משימה' : 'משימה חדשה', `<form id="taskForm" class="form-grid"><label>כותרת המשימה<input name="title" required maxlength="200" value="${esc(task?.title ?? prefill?.title ?? '')}"></label><label>הערות (לא חובה)<input name="notes" maxlength="2000" value="${esc(task?.notes ?? prefill?.notes ?? '')}"></label><div class="two-col"><label>תאריך יעד (לא חובה)<input name="dueDate" type="date" value="${initialDue ? new Date(initialDue).toISOString().slice(0, 10) : ''}"></label><label>שעת יעד (לא חובה)<input name="dueTime" type="time" value="${esc(task?.dueTime || '')}"></label><label>סניף<select name="branchId"><option value="">כל הסניפים</option>${state.branches.map((branch) => `<option value="${branch._id}"${initialBranch === String(branch._id) ? ' selected' : ''}>${esc(branch.name)}</option>`).join('')}</select></label></div>${task ? `<label>סטטוס<select name="status">${taskFilters.slice(1).map(([value, label]) => `<option value="${value}"${task.status === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>` : ''}${!task && state.user.role === 'Admin' ? '<fieldset id="assignBox" hidden></fieldset>' : ''}<button class="primary">${task ? 'שמירת שינויים' : 'יצירת משימה'}</button></form>`);
+  // Admin-only assignment picker on create: one task per selected user, or
+  // "כל המשתמשים" for the whole team. Loads the managed users lazily.
+  if (!task && state.user.role === 'Admin') {
+    const box = m.wrap.querySelector('#assignBox');
+    api('/api/users').then((users) => {
+      if (!box || !users.length) { if (box) box.hidden = true; return; }
+      box.innerHTML = `<legend>להקצות את המשימה?</legend><label class="check-row"><input type="checkbox" name="assignAll" value="1"> כל המשתמשים</label>${users.map((u) => `<label class="check-row"><input type="checkbox" name="assignee" value="${u._id}"> ${esc(u.name)}</label>`).join('')}<small class="muted">בחירה ריקה משאירה את המשימה אצלך.</small>`;
+      box.hidden = false;
+      const all = box.querySelector('[name=assignAll]');
+      const each = [...box.querySelectorAll('[name=assignee]')];
+      all.onchange = () => { each.forEach((c) => { c.disabled = all.checked; if (all.checked) c.checked = false; }); };
+      each.forEach((c) => { c.onchange = () => { if (c.checked) all.checked = false; }; });
+    }).catch(() => { if (box) box.hidden = true; });
+  }
   m.wrap.querySelector('form').onsubmit = async (event) => {
     event.preventDefault(); const form = new FormData(event.currentTarget);
     const payload = { title: form.get('title'), notes: form.get('notes') || '', dueDate: form.get('dueDate') || null, dueTime: form.get('dueDate') ? (form.get('dueTime') || '') : '', branchId: form.get('branchId') || null };
     if (task) payload.status = form.get('status');
+    if (!task && form.get('assignAll')) payload.assignAll = true;
+    else if (!task && form.getAll('assignee').length) payload.assignees = form.getAll('assignee');
     try {
       await api(task ? `/api/tasks/${task._id}` : '/api/tasks', { method: task ? 'PATCH' : 'POST', body: JSON.stringify(payload) });
       m.close(); toast(task ? 'המשימה עודכנה' : 'המשימה נוצרה', 'success'); if (onSaved) await onSaved(); else await renderTasks();
