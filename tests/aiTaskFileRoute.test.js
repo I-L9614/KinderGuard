@@ -37,9 +37,12 @@ describe('POST /api/ai/tasks/file-propose', () => {
     await request(app).post(`/api/ai/proposals/${r.body.actions[0].proposalId}/confirm`).set('Authorization', `Bearer ${t}`).send({}).expect(200);
     expect(await Task.countDocuments({ adminId: u._id, title: 'לחדש אישור' })).toBe(1);
   });
-  it('pdf, image and old formats are refused with no model call; users without AI access are refused', async () => {
+  it('pdf and image go straight to the model with no consent step; old formats are refused; users without AI access are refused', async () => {
     const { t } = await mk({ aiEnabled: true }); ask.mockClear();
-    for (const n of ['a.pdf', 'a.png', 'a.xls', 'a.doc']) { const r = await up(t, PDF, n).expect(400); expect(r.body.message).toMatch(/xlsx, docx עם טבלה או CSV|קבצי xls|לא נקראים|Claude/); }
+    for (const n of ['a.pdf']) { const r = await up(t, PDF, n).expect(422); expect(r.body.message).toMatch(/לא נמצאו במסמך/); }
+    expect(ask).toHaveBeenCalled();
+    ask.mockClear();
+    for (const n of ['a.xls', 'a.doc']) { const r = await up(t, PDF, n).expect(400); expect(r.body.message).toMatch(/xlsx, docx עם טבלה או CSV|קבצי xls|לא נקראים/); }
     expect(ask).not.toHaveBeenCalled();
     const n = await mk({ aiEnabled: false }); await up(n.t, Buffer.from('כותרת\nx', 'utf8'), 't.csv').expect(403);
   });

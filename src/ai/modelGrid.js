@@ -21,7 +21,6 @@ export const modelGrid = async ({ client, f, kind, ed, body }) => {
   const spec = SPECS[kind];
   const fail = (status, b) => ({ error: { status, body: b } });
   if (ed?.any) return fail(400, { message: 'בחירות מהבדיקה המקדימה נתמכות רק בטבלה (Excel, Word או CSV).' });
-  if (body?.consentExternal !== 'true') return fail(400, { code: 'consent_required', message: 'קובץ PDF או תמונה נשלח ל-Claude (Anthropic) לקריאה. יש לאשר את השליחה לפני ההעלאה.' });
   const block = f.mimetype === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.buffer.toString('base64') } } : { type: 'image', source: { type: 'base64', media_type: f.mimetype, data: f.buffer.toString('base64') } };
   let r;
   try { r = await client.ask({ system: systemFor(spec), content: [block, { type: 'text', text: 'קרא את הטבלה והחזר את ה-JSON.' }], maxOutput: MAX_OUTPUT }); } catch (e) { return fail(e.statusCode || 500, { message: e.statusCode ? e.message : 'AI request failed' }); }

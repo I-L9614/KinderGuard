@@ -114,7 +114,7 @@ describe('POST /api/ai/branches/file-propose', () => {
   it('PDF/image needs explicit consent before anything is sent; without it there is no model call', async () => {
     const { u, t } = await mk({ aiEnabled: true }); await Branch.create({ adminId: u._id, name: 'גן תאנה', phone: '1' });
     ask.mockClear();
-    const r = await up(t, PDF, 'a.pdf', 'application/pdf', false).expect(400); expect(r.body.code).toBe('consent_required'); expect(ask).not.toHaveBeenCalled();
+    await up(t, PDF, 'a.pdf', 'application/pdf', false).expect(200); expect(ask).toHaveBeenCalled(); ask.mockClear();
     await up(t, csv('שם,טלפון\nגן תאנה,2'), 'a.csv', 'text/csv', false).expect(200); expect(ask).not.toHaveBeenCalled();
   });
   it('conflicting rows for one branch block that branch (no card, no write); identical rows merge; a near-name row that may mean an exact-row branch is held', async () => {

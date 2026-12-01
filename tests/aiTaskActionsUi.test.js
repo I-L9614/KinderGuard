@@ -162,17 +162,14 @@ describe('AI task actions UI', () => {
     globalThis.fetch = realFetch; window.open = realOpen;
     expect(seen).toEqual([`/api/licenses/${id}/file`]);
   });
-  it('branch file: a PDF is held behind an explicit send approval; cancel sends nothing; approve sends with consent; html in values stays text', async () => {
+  it('branch file: a PDF is read right away with no send-approval step; html in values stays text', async () => {
     await start({ summary: 'x', actions: [], unclear: '', rejected: [], branches: [] });
     document.querySelector('[data-aimode="branches"]').click(); await flush();
     askImpl = () => ({ summary: 's', actions: [{ type: 'update_branch', domain: 'branch', sensitive: false, proposalId: 'pf1', branchId: 'b1', currentName: 'סניף 1', before: { address: '' }, needsChoice: false, candidates: [], fields: { address: '<img src=x onerror=alert(1)>' }, warning: '' }], rejected: [], source: 'model', branches: [] });
     const pick = () => { const fin = document.getElementById('aiBranchFile'); Object.defineProperty(fin, 'files', { value: [new File(['%PDF-1.4 x'], 'טבלה.pdf', { type: 'application/pdf' })], configurable: true }); fin.dispatchEvent(new Event('change')); return flush(); };
     await pick();
-    expect(calls).toEqual([]); expect(document.getElementById('aiBranchConsent').textContent).toContain('יישלח ל-Claude');
-    document.getElementById('aiBranchConsentNo').click(); await flush();
-    expect(calls).toEqual([]); expect(document.getElementById('aiBranchConsent')).toBeNull();
-    await pick(); document.getElementById('aiBranchConsentYes').click(); await flush();
-    expect(calls).toEqual([['FILE', 'טבלה.pdf', 'true']]);
+    expect(document.getElementById('aiBranchConsent')).toBeNull(); expect(document.getElementById('aiBranchConsentYes')).toBeNull();
+    expect(calls).toEqual([['FILE', 'טבלה.pdf', '']]);
     expect(document.getElementById('aiLog').querySelector('img')).toBeNull(); expect(document.getElementById('aiLog').textContent).toContain('<img src=x onerror=alert(1)>');
   });
 });

@@ -8,6 +8,7 @@ import { requireAiAccess } from './aiAccess.js';
 import { createClaudeClient } from './claudeClient.js';
 import { createMongoLedger } from './aiLedger.js';
 import { createLicenseExtractRouter } from './licenseExtract.js';
+import { createFileClassifyRouter } from './fileClassify.js';
 import { createTaskActionsRouter } from './taskActions.js';
 import { createRentActionsRouter } from './rentActions.js';
 import { createMiscActionsRouter } from './miscActions.js';
@@ -86,6 +87,7 @@ export const createAiRouter = ({ client: rawClient = defaultClient() } = {}) => 
       }
     }));
   router.use(createLicenseExtractRouter({ client }));
+  router.use(createFileClassifyRouter({ client }));
   router.use(createTaskActionsRouter({ client }));
   router.use(createRentActionsRouter({ client, AiProposal }));
   router.use(createMiscActionsRouter({ client, AiProposal }));

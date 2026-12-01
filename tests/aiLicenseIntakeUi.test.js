@@ -47,9 +47,9 @@ describe('AI license intake', () => {
     await open({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true });
     expect(document.getElementById('aiRead').disabled).toBe(true);
     pick(); expect(document.getElementById('aiRead').disabled).toBe(false);
-    expect(consentSeen).toEqual([]); expect(document.getElementById('aiReadHint').textContent).toContain('יישלח ל-Anthropic');
+    expect(consentSeen).toEqual([]); expect(document.getElementById('aiReadHint').textContent).not.toContain('Anthropic');
     document.getElementById('aiRead').click(); await flush();
-    expect(consentSeen).toEqual(['true']);
+    expect(consentSeen).toEqual([null]);
     expect(document.querySelector('[name="licenseTypeId"]').value).toBe('t2');
     expect(document.querySelector('[name="issueDate"]').value).toBe('2026-02-01');
     expect(document.querySelector('[name="expiryDate"]').value).toBe('');

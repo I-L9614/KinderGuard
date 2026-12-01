@@ -30,10 +30,10 @@ const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(60, 7)]);
 const up = (route, t, consent = true, name = 'a.pdf', type = 'application/pdf', extra = {}) => { let r = request(app).post(`/api/ai/${route}/file-propose`).set('Authorization', `Bearer ${t}`); if (consent) r = r.field('consentExternal', 'true'); for (const [k, v] of Object.entries(extra)) r = r.field(k, v); return r.attach('file', PDF, { filename: name, contentType: type }); };
 
 describe('PDF/image intake for tasks, team and licenses (consent-gated, rows validated like Excel rows)', () => {
-  it('no consent: 400 consent_required and no model call, for all three routes', async () => {
+  it('no consent flag is needed: the PDF is read right away on all three routes', async () => {
     const { t } = await mk(); ask.mockClear();
-    for (const r of ['tasks', 'team', 'licenses']) { const x = await up(r, t, false).expect(400); expect(x.body.code).toBe('consent_required'); }
-    expect(ask).not.toHaveBeenCalled();
+    for (const r of ['tasks', 'team', 'licenses']) { const x = await up(r, t, false); expect(x.status).not.toBe(400); }
+    expect(ask).toHaveBeenCalledTimes(3);
   });
   it('answer with a prose sentence after the fenced JSON is still read (real-run defect), and asks for the larger output bound', async () => {
     const { u, t } = await mk(); await Branch.create({ adminId: u._id, name: 'גן שקד' }); ask.mockClear();

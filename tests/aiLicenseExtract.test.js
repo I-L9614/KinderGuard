@@ -93,7 +93,7 @@ describe('POST /api/ai/license-extract', () => {
     const r = await post(t).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
     expect(r.body).toMatchObject({ licenseType: 'אישור בטיחות', issueDate: '2026-01-05', expiryDate: null });
     const arg = ask.mock.calls[0][0];
-    expect(arg.content[0].type).toBe('document'); expect(arg.maxOutput).toBe(1500);
+    expect(arg.content[0].type).toBe('document'); expect(arg.maxOutput).toBe(2500);
   });
   it('rejects a spoofed file type, missing file and bad type list without calling the model', async () => {
     const t = await tokenFor(true); ask.mockClear();
@@ -114,9 +114,38 @@ describe('POST /api/ai/license-extract', () => {
     expect(r.body).toMatchObject({ licenseType: 'כיבוי אש שנתי', issueDate: '2026-01-05', expiryDate: '2027-01-05', expiryFromType: true });
     expect(r.body.unclear).not.toContain('expiryDate');
   });
-  it('without explicit send consent the model is never called', async () => {
+  it('branch suggestions: model evidence by list number, fallback by street, several shown, chain name alone never, scoped to what the user may see', async () => {
+    const jwt = (await import('jsonwebtoken')).default; const { default: Branch } = await import('../src/models/Branch.js');
+    const sign = (u) => jwt.sign({ id: u._id }, process.env.JWT_SECRET, { algorithm: 'HS256' });
+    const rnd = () => Math.random().toString(36).slice(2);
+    const admin = await User.create({ name: `ad-${rnd()}`, email: `ad-${rnd()}@e.com`, password: 'Password123', role: 'Admin', aiEnabled: true });
+    const yaar = await Branch.create({ adminId: admin._id, name: 'מעון יער יתיר', address: 'יער יתיר 4, לוד' });
+    const dekel = await Branch.create({ adminId: admin._id, name: 'מעון הדקל', address: 'הדקל 12, רמלה' });
+    await Branch.create({ adminId: admin._id, name: 'אנאל מעון שמש', address: 'השקמה 3, חולון' });
+    const go = (u, reply) => { ask.mockResolvedValueOnce({ text: reply, costUsd: 0.001 }); return post(sign(u)).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200); };
+    const base = '"licenseType":"אישור בטיחות","issueDate":"2026-07-31","expiryDate":null';
+    // sorted by name: 1 אנאל מעון שמש, 2 מעון הדקל, 3 מעון יער יתיר
+    const r1 = await go(admin, `{${base},"documentBranch":"אנאל, יער יתיר 4, לוד","branchMatches":[{"n":3,"evidence":"יער יתיר 4, לוד"}],"note":""}`);
+    expect(r1.body.suggestedBranches).toEqual([{ id: String(yaar._id), name: 'מעון יער יתיר', by: 'model', evidence: 'יער יתיר 4, לוד' }]);
+    expect(String(ask.mock.calls.at(-1)[0].content[1].text)).toContain('"n":3');
+    const r2 = await go(admin, `{${base},"documentBranch":"אנאל, הדקל 12, רמלה","branchMatches":[],"note":""}`);
+    expect(r2.body.suggestedBranches.map((x) => [x.id, x.by])).toEqual([[String(dekel._id), 'address']]);
+    const r3 = await go(admin, `{${base},"documentBranch":"אנאל","branchMatches":[{"n":1,"evidence":""},{"n":9,"evidence":"x"}],"note":""}`);
+    expect(r3.body.suggestedBranches).toEqual([]);
+    const r4 = await go(admin, `{${base},"documentBranch":"x","branchMatches":[{"n":2,"evidence":"טלפון"},{"n":3,"evidence":"רחוב"}],"note":""}`);
+    expect(r4.body.suggestedBranches.map((x) => x.id)).toEqual([String(dekel._id), String(yaar._id)]);
+    ask.mockResolvedValueOnce({ text: `{${base},"documentBranch":null,"branchMatches":[],"note":""}`, costUsd: 0.001 });
+    const rf = await post(sign(admin)).field('fileName', 'תזונאית יער יתיר.pdf').field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
+    expect(rf.body.suggestedBranches.map((x) => x.id)).toEqual([String(yaar._id)]);
+    expect(String(ask.mock.calls.at(-1)[0].content[1].text)).toContain('תזונאית יער יתיר');
+    const mgr = await User.create({ name: `mg-${rnd()}`, email: `mg-${rnd()}@e.com`, password: 'Password123', role: 'Manager', adminId: admin._id, aiEnabled: true, accessibleBranches: [yaar._id] });
+    const r5 = await go(mgr, `{${base},"documentBranch":"הדקל 12, רמלה","branchMatches":[{"n":2,"evidence":"הדקל"}],"note":""}`);
+    expect(r5.body.suggestedBranches).toEqual([]);
+    expect(String(ask.mock.calls.at(-1)[0].content[1].text)).not.toContain('הדקל');
+  });
+  it('no consent flag is needed: the document is read right away', async () => {
     const t = await tokenFor(true); ask.mockClear();
-    const r = await post(t, false).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(400);
-    expect(r.body.code).toBe('consent_required'); expect(ask).not.toHaveBeenCalled();
+    await post(t, false).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 });

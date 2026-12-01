@@ -2,7 +2,7 @@
 // Attachment picker outside the branches/agreements tabs: routing only, no upload and no model call.
 import { describe, it, expect, vi } from 'vitest';
 
-let reportReply; let me; let askImpl; let saved = []; let calls = []; let tasks = []; let failNext = false; let nextError = '';
+let reportReply; let me; let askImpl; let saved = []; let calls = []; let tasks = []; let netFail = false; let classifyReply = { kind: null, reason: '' }; let failNext = false; let nextError = '';
 const stub = (url, options) => {
   const p = String(url).split('?')[0];
   if (p === '/api/auth/refresh') return { token: `h.${btoa(JSON.stringify({ id: me?._id })).replace(/=+$/, '')}.s` };
@@ -16,6 +16,8 @@ const stub = (url, options) => {
   if (p === '/api/ai/licenses/file-propose') return { summary: 'נמצא 1', actions: [{ type: 'create_license', domain: 'license', sensitive: true, proposalId: 'pl1', branchName: 'גן שקד', typeName: 'אישור בטיחות', issueDate: '2026-01-01', expiryDate: '2027-01-01' }], rejected: ['שורה 3: x'] };
   if (p === '/api/ai/files/preflight') { calls.push(['PREFLIGHT', p, options.body.get('consentExternal'), options.body.get('mode')]); return { advisory: true, summary: 'שלוש שורות', flags: [{ row: 3, issue: 'טלפון חשוד' }], questions: [{ rows: [2, 4], question: 'האם גן ורד בשורות 2 ו-4 הוא אותו מעון?', compare: { rows: [2, 4], cols: [{ col: 0, header: 'שם', a: 'גן ורד', b: 'גן ורד', conflict: false }, { col: 1, header: 'טלפון', a: '03-1', b: '03-2', conflict: true }, { col: 2, header: 'כתובת', a: '', b: 'הרצל 1', conflict: false }] } }], fileSha256: 'abc', rowsSent: 4, totalRows: 4, minimisation: ['עמודות רגישות (סיסמה) לא נשלחו'], note: 'המלצה בלבד.' }; }
   if (p === '/api/ai/team/file-propose') { calls.push(['TEAMFILE', p, options.body.get('skipRows'), options.body.get('rowMerges'), options.body.get('preflightSha'), options.body.get('rowLinks')]); return { summary: 'נמצאו 0 משתמשים', actions: [], rejected: [], fileReview: options.body.get('rowMerges') ? { merged: [{ keep: 2, drop: 4, cols: [{ header: 'טלפון', value: '03-2', source: 'chosen', row: 4 }] }], omitted: [3], links: [] } : null }; }
+  if (p === '/api/ai/files/classify') return classifyReply;
+  if (p === '/api/ai/tasks/file-propose' && netFail) { netFail = false; throw new Error('net'); }
   if (p === '/api/ai/tasks/file-propose') return { summary: 'נמצאו 0 משימות', actions: [], rejected: [] };
   if (p === '/api/ai/tasks/propose') return askImpl(options);
   if (p === '/api/ai/agreements/propose') { calls.push(['PROPOSE', p]); return askImpl(options); }
@@ -58,7 +60,7 @@ const pick = async (name) => { const i = document.getElementById('aiAttachFile')
 describe('AI attachment picker outside the file tabs', () => {
   it('team tab (Admin): xlsx/docx/csv go to the local team-file endpoint only', async () => {
     await go('team', ''); const urls = () => global.fetch.mock.calls.map((c) => String(c[0])); const before = urls().length;
-    await pick('t.pdf'); expect(urls().length).toBe(before); await pick('t.xlsx'); expect(urls().slice(before)).toEqual([]); expect(document.getElementById('aiPreCard')).not.toBeNull();
+    await pick('t.xlsx'); expect(urls().slice(before)).toEqual([]); expect(document.getElementById('aiPreCard')).not.toBeNull();
     document.getElementById('aiPreLocal').click(); await new Promise((r) => setTimeout(r, 50)); expect(urls().slice(before)).toEqual(['/api/ai/team/file-propose']); expect(calls.filter((c) => c[0] === 'PREFLIGHT')).toHaveLength(0); expect(calls.find((c) => c[0] === 'TEAMFILE')[2]).toBeNull();
   });
   it('team tab: Claude pre-check needs the ticked consent, shows summary/flags/questions as advisory, requires every question answered, and sends only skipRows afterwards', async () => {
@@ -83,7 +85,7 @@ describe('AI attachment picker outside the file tabs', () => {
     await go('tasks', ''); await pick('t.xlsx'); expect(document.getElementById('aiPreCard')).not.toBeNull(); await go('licenses', ''); await pick('l.csv'); expect(document.getElementById('aiPreCard')).not.toBeNull(); expect(calls.filter((c) => c[0] === 'PREFLIGHT')).toHaveLength(0);
   });
   it('licenses tab: a csv goes to the local license endpoint; the create_license card shows its fields, needs the password, and confirm sends only the id with the step-up header', async () => {
-    await go('licenses', ''); const before = global.fetch.mock.calls.length; await pick('t.pdf'); expect(global.fetch.mock.calls.length).toBe(before);
+    await go('licenses', '');
     await pick('l.csv'); document.getElementById('aiPreLocal').click(); await new Promise((r) => setTimeout(r, 80));
     const t = document.getElementById('aiLog').textContent; expect(t).toContain('יצירת אישור חדש (בלי קובץ מצורף)'); expect(t).toContain('סניף: גן שקד'); expect(t).toContain('תפוגה: 2027-01-01'); expect(t).toContain('לא מחליף ולא מחדש');
     expect(document.querySelector('input[data-pass]')?.type).toBe('password');
@@ -91,20 +93,33 @@ describe('AI attachment picker outside the file tabs', () => {
     document.querySelector('input[data-pass]').value = 'Password123'; document.querySelector('[data-confirm]').click(); await flush();
     expect(JSON.parse(calls.find((c) => c[0] === 'STEPUP')[2])).toMatchObject({ password: 'Password123', action: 'ai:create_license', scope: 'pl1' }); const cf = calls.find((c) => c[0] === 'CONFIRM'); expect(cf[3]['X-Step-Up']).toBe('tok1'); expect(cf[2]).toBe('{}');
   });
-  it('tasks tab: xlsx/docx/csv go to the local task-file endpoint only; pdf/image/old formats never leave the page', async () => {
+  it('tasks tab: a PDF/image is uploaded right away to the task-file endpoint with no consent step; csv shows the pre-check card; old formats are refused', async () => {
     await go('tasks', ''); const urls = () => global.fetch.mock.calls.map((c) => String(c[0]));
-    const before = urls().length; await pick('t.pdf'); await pick('t.png'); await pick('t.xls'); expect(urls().length).toBe(before);
-    expect(document.getElementById('aiLog').textContent).toContain('בלשונית הזו אין קריאת קבצים'); expect(document.getElementById('aiLog').textContent).toContain('לא נתמך');
-    await pick('t.csv'); expect(urls().slice(before)).toEqual([]); document.getElementById('aiPreLocal').click(); await new Promise((r) => setTimeout(r, 50)); expect(urls().slice(before)).toEqual(['/api/ai/tasks/file-propose']); expect(calls).toEqual([]);
+    const before = urls().length; await pick('t.xls'); expect(urls().length).toBe(before); expect(document.getElementById('aiLog').textContent).toContain('לא נתמך');
+    await pick('t.pdf'); expect(urls().slice(before)).toEqual(['/api/ai/tasks/file-propose']); expect(document.getElementById('aiModelConsent')).toBeNull();
+    const b1 = urls().length; await pick('t.png'); expect(urls().slice(b1)).toEqual(['/api/ai/tasks/file-propose']);
+    const b2 = urls().length; await pick('t.csv'); expect(urls().slice(b2)).toEqual([]); document.getElementById('aiPreLocal').click(); await new Promise((r) => setTimeout(r, 50)); expect(urls().slice(b2)).toEqual(['/api/ai/tasks/file-propose']); expect(calls).toEqual([]);
   });
-  it.each(['reports', 'chat', 'rent'])('tab %s: a supported file is redirected, nothing is uploaded or sent', async (mode) => {
+  it.each(['reports', 'chat', 'rent'])('tab %s: a supported file opens the topic card, nothing is uploaded or sent until a topic is picked', async (mode) => {
     await go(mode, '');
     expect(document.getElementById('aiAttachFile')).not.toBeNull();
     const before = global.fetch.mock.calls.length;
     for (const n of ['a.xlsx', 'a.docx', 'a.csv', 'a.pdf', 'a.PNG']) await pick(n);
     const t = document.getElementById('aiLog').textContent;
-    expect(t).toContain('בלשונית הזו אין קריאת קבצים'); expect(t).not.toContain('לא נתמך');
-    expect(global.fetch.mock.calls.length).toBe(before); expect(calls).toEqual([]);
+    expect(document.getElementById('aiRouteCard')).not.toBeNull(); expect(document.getElementById('aiRouteCard').textContent).toContain('לאיזה נושא');
+    expect(t).not.toContain('קובץ:'); expect(t).not.toContain('בלשונית הזו אין קריאת קבצים'); expect(t).not.toContain('לא נתמך');
+    const newUrls = global.fetch.mock.calls.slice(before).map((c) => String(c[0])); expect(new Set(newUrls)).toEqual(new Set(['/api/ai/files/classify'])); expect(calls).toEqual([]);
+    expect(document.getElementById('aiRouteCard').textContent).toContain('לא זיהיתי');
+  });
+  it('triage: a confidently classified file goes straight to that topic with no card; low confidence shows the card with the reason', async () => {
+    const urls = () => global.fetch.mock.calls.map((c) => String(c[0]));
+    classifyReply = { kind: 'tasks', reason: 'כותרות העמודות: כותרת, תאריך יעד' }; await go('chat', ''); const b = urls().length; await pick('x.pdf'); await flush(); await flush();
+    expect(urls().slice(b)).toEqual(['/api/ai/files/classify', '/api/ai/tasks/file-propose']); expect(document.getElementById('aiRouteCard')).toBeNull(); expect(document.getElementById('aiLog').textContent).toContain('זיהיתי: משימות');
+    classifyReply = { kind: 'single', reason: 'הצהרת תזונאית' }; await go('chat', ''); const b2 = urls().length; await pick('c.pdf'); await flush(); await flush();
+    expect(document.getElementById('licenseForm')).not.toBeNull(); expect(urls().slice(b2).filter((u) => u.includes('license-extract') || u.includes('file-propose'))).toEqual([]);
+    classifyReply = { kind: null, reason: 'חצי ביטחון' }; await go('chat', ''); await pick('d.pdf'); await flush();
+    expect(document.getElementById('aiRouteCard').textContent).toContain('לא הייתי בטוח'); expect(document.querySelectorAll('[data-route]').length).toBeGreaterThan(3);
+    classifyReply = { kind: null, reason: '' };
   });
   it('unsupported types get the unsupported-format message and nothing is sent', async () => {
     await go('reports', ''); const before = global.fetch.mock.calls.length;
@@ -112,18 +127,30 @@ describe('AI attachment picker outside the file tabs', () => {
     const t = document.getElementById('aiLog').textContent; expect((t.match(/סוג הקובץ הזה לא נתמך/g) || []).length).toBe(3); expect(t).not.toContain('בלשונית הזו אין קריאת קבצים');
     expect(global.fetch.mock.calls.length).toBe(before);
   });
-  it('a picked PDF is bound to its tab and account: switching tab clears it, the gate uses the ORIGINAL endpoint, and an old file never uploads to another kind', async () => {
+  it('a PDF picked in a file tab goes straight to that tab\'s endpoint, with no consent step and no cross-over to another kind', async () => {
     await go('tasks', ''); const urls = () => global.fetch.mock.calls.map((c) => String(c[0]));
     const pickPdf = async (name) => { const i = document.getElementById('aiAttachFile'); Object.defineProperty(i, 'files', { value: [new File(['%PDF'], name, { type: 'application/pdf' })], configurable: true }); i.dispatchEvent(new Event('change')); await flush(); };
-    await pickPdf('t.pdf'); expect(document.getElementById('aiModelConsent')).not.toBeNull(); const before = urls().length;
-    document.querySelector('[data-aimode="team"]').click(); await flush(); expect(document.getElementById('aiModelConsent')).toBeNull();
-    document.querySelector('[data-aimode="licenses"]').click(); await flush(); expect(document.getElementById('aiModelConsent')).toBeNull();
-    document.querySelector('[data-aimode="tasks"]').click(); await flush(); expect(document.getElementById('aiModelConsent')).toBeNull(); // cleared, not restored
-    expect(urls().slice(before).filter((u) => u.includes('file-propose'))).toEqual([]);
-    await pickPdf('l.pdf'); const chk = document.getElementById('aiModelConsentChk'); expect(document.getElementById('aiModelConsentYes').disabled).toBe(true); chk.checked = true; chk.dispatchEvent(new Event('change'));
-    const b2 = urls().length; document.getElementById('aiModelConsentYes').click(); await flush(); expect(urls().slice(b2)).toEqual(['/api/ai/tasks/file-propose']);
-    await go('licenses', ''); await pickPdf('x.pdf'); document.querySelector('[data-aimode="team"]').click(); await flush(); await pickPdf('y.pdf'); const c2 = document.getElementById('aiModelConsentChk'); c2.checked = true; c2.dispatchEvent(new Event('change'));
-    const b3 = urls().length; document.getElementById('aiModelConsentYes').click(); await flush(); expect(urls().slice(b3)).toEqual(['/api/ai/team/file-propose']);
+    let b = urls().length; await pickPdf('t.pdf'); expect(urls().slice(b)).toEqual(['/api/ai/tasks/file-propose']);
+    await go('licenses', ''); b = urls().length; await pickPdf('l.pdf'); expect(urls().slice(b)).toEqual(['/api/ai/licenses/file-propose']);
+    document.querySelector('[data-aimode="team"]').click(); await flush(); b = urls().length; await pickPdf('y.pdf'); expect(urls().slice(b)).toEqual(['/api/ai/team/file-propose']);
+    expect(document.getElementById('aiModelConsent')).toBeNull();
+  });
+  it('topic card: picking a topic sends the file to that topic\'s flow; "single certificate" opens the license form and reads nothing yet', async () => {
+    await go('chat', ''); const urls = () => global.fetch.mock.calls.map((c) => String(c[0]));
+    await pick('a.pdf'); await flush(); const b = urls().length; document.querySelector('[data-route="tasks"]').click(); await flush(); await flush();
+    expect(urls().slice(b)).toEqual(['/api/ai/tasks/file-propose']); expect(document.getElementById('aiRouteCard')).toBeNull();
+    await go('chat', ''); await pick('b.pdf'); await flush(); const b2 = urls().length; document.querySelector('[data-route="single"]').click(); await flush();
+    expect(document.getElementById('licenseForm')).not.toBeNull(); expect(urls().slice(b2).filter((u) => u.includes('license-extract'))).toEqual([]);
+  });
+  it('unreadable file or dropped connection: no misleading file bubble claim of success, a precise message and a retry button that re-sends the in-memory copy', async () => {
+    await go('tasks', ''); const urls = () => global.fetch.mock.calls.map((c) => String(c[0]));
+    netFail = true; await pick('t.pdf');
+    expect(document.getElementById('aiLog').textContent).toContain('הקובץ לא נשלח: החיבור לשרת נותק'); expect(document.getElementById('aiRetryUpload')).not.toBeNull();
+    const b = urls().length; document.getElementById('aiRetryUpload').click(); await flush(); await flush();
+    expect(urls().slice(b)).toEqual(['/api/ai/tasks/file-propose']); expect(document.getElementById('aiRetryUpload')).toBeNull();
+    const i = document.getElementById('aiAttachFile'); const bad = new File(['x'], 'z.pdf'); bad.arrayBuffer = async () => { throw new Error('gone'); };
+    Object.defineProperty(i, 'files', { value: [bad], configurable: true }); const b3 = urls().length; i.dispatchEvent(new Event('change')); await flush();
+    expect(urls().length).toBe(b3); expect(document.getElementById('aiLog').textContent).toContain('לא הצלחתי לקרוא את הקובץ מהמכשיר');
   });
   it('the branches and agreements tabs keep their own file flows (no redirect button there)', async () => {
     await go('branches', ''); expect(document.getElementById('aiAttachFile')).toBeNull(); expect(document.getElementById('aiBranchFile')).not.toBeNull();

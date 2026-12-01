@@ -130,7 +130,6 @@ export const createBranchFileRouter = ({ client, AiProposal }) => {
       source = 'csv'; let p; try { p = ed.any ? parseBranchGrid(applyEd(csvGrid(text))) : parseBranchCsv(text); } catch (e) { if (e.userMessage) return res.status(400).json({ message: e.userMessage }); throw e; } rows = p.rows; rejected.push(...p.problems);
     } else if (['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(f.mimetype) && matchesDeclaredType(f.buffer, f.mimetype)) {
       source = 'model'; if (ed.any) return res.status(400).json({ message: 'בחירות מהבדיקה המקדימה נתמכות רק בטבלה (Excel, Word או CSV).' });
-      if (req.body?.consentExternal !== 'true') return res.status(400).json({ code: 'consent_required', message: 'קובץ PDF או תמונה נשלח ל-Claude (Anthropic) לקריאה. יש לאשר את השליחה לפני ההעלאה.' });
       const block = f.mimetype === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.buffer.toString('base64') } } : { type: 'image', source: { type: 'base64', media_type: f.mimetype, data: f.buffer.toString('base64') } };
       try {
         const r = await client.ask({ system: FILE_SYSTEM, content: [block, { type: 'text', text: 'קרא את הטבלה והחזר את ה-JSON.' }], maxOutput: 3500 });
