@@ -3,6 +3,7 @@ import RentReminder from '../models/RentReminder.js';
 import License from '../models/License.js';
 import Branch from '../models/Branch.js';
 import { getAdminId } from '../utils/access.js';
+import { filterByPrefs } from '../../frontend/notificationPrefs.js';
 import { daysUntil } from '../utils/israelTime.js';
 
 const calendarDaysLeft = (expiryDate) => daysUntil(expiryDate);
@@ -44,7 +45,8 @@ export const listNotifications = async (req, res) => {
     ...items.map((item) => ({ ...item.toObject(), kind: 'License' })),
     ...rentItems.map((item) => ({ ...item.toObject(), kind: 'Rent' })),
   ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json(merged);
+  // Each user sees only the alert kinds he chose in settings (approvals / rent).
+  res.json(filterByPrefs(req.user.notificationPrefs, merged));
 };
 
 export const updateNotification = async (req, res) => {

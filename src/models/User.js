@@ -17,6 +17,14 @@ const userSchema = new mongoose.Schema({
   accessibleBranches: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Branch' }],
   // AI worker access. Off by default; an admin sets it when creating a user.
   aiEnabled: { type: Boolean, default: false },
+  // Which notifications this user receives (push + in-app). All on by default except rentCharge (off until chosen);
+  // missing keys take those defaults. See frontend/notificationPrefs.js.
+  notificationPrefs: {
+    tasks: { type: Boolean, default: true },
+    approvals: { type: Boolean, default: true },
+    rentCharge: { type: Boolean, default: false },
+    rentEnd: { type: Boolean, default: true },
+  },
   // last time the manager opened the tasks tab; powers the unseen-completions badge
   lastTasksViewedAt: { type: Date, default: null },
   // Bumped atomically with every password write (see passwordResetController).

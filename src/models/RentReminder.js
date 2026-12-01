@@ -9,7 +9,7 @@ const rentReminderSchema = new mongoose.Schema({
   branchName: { type: String, default: '' },
   rentAgreementId: { type: mongoose.Schema.Types.ObjectId, ref: 'RentAgreement', required: true, index: true },
   rentPaymentId: { type: mongoose.Schema.Types.ObjectId, ref: 'RentPayment', default: null },
-  rentTrigger: { type: String, enum: ['week_before_due', 'month_before_series_end', 'week_before_series_end', 'series_end_day'], required: true },
+  rentTrigger: { type: String, enum: ['week_before_due', 'day_before_due', 'month_before_series_end', 'week_before_series_end', 'series_end_day'], required: true },
   dueDate: { type: Date, default: null },
   seriesEndDate: { type: Date, default: null },
   amount: { type: Number, default: null },
@@ -19,6 +19,7 @@ const rentReminderSchema = new mongoose.Schema({
   resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true });
 
+// day_before_due: the payment is due tomorrow (one per payment). It replaces the retired week_before_due.
 // week_before_due is the retired per-payment reminder (no longer created, hidden from every list; old rows stay in the DB).
 // Series end follows the license stages: month_before_series_end (30 days), week_before_series_end (7), series_end_day (0).
 // One week-before reminder per payment; one series-end reminder per agreement

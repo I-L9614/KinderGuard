@@ -4,6 +4,7 @@ import LoginLockout from '../models/LoginLockout.js';
 import logger from '../utils/logger.js';
 import { getAdminId } from '../utils/access.js';
 import { issueTokensForUser } from './authController.js';
+import { normalizePrefs, parsePrefsUpdate } from '../../frontend/notificationPrefs.js';
 import { maskEmail } from '../utils/passwordPolicy.js';
 import { nameKey, nameTaken } from '../utils/nameKey.js';
 import { verifyNameKeyIndex, settleModelInit } from '../utils/nameKeyIndex.js';
@@ -174,5 +175,20 @@ export const loginUser = async (req, res) => {
 export const getCurrentUser = async (req, res) => {
   const user = req.user.toObject();
   user.adminId = getAdminId(req.user);
+  user.notificationPrefs = normalizePrefs(user.notificationPrefs);
   res.json(user);
+};
+
+// Every user (admin or branch user) manages only his own choice. A branch user
+// is only ever alerted about tasks, so only that key is stored for him.
+export const updateNotificationPrefs = async (req, res) => {
+  const parsed = parsePrefsUpdate(req.body);
+  if (!parsed.ok) return res.status(400).json({ message: 'בחירת ההתראות לא תקינה' });
+  const next = normalizePrefs(req.user.notificationPrefs);
+  for (const [key, value] of Object.entries(parsed.value)) {
+    if (req.user.role !== 'Admin' && key !== 'tasks') continue;
+    next[key] = value;
+  }
+  await User.updateOne({ _id: req.user._id }, { $set: { notificationPrefs: next } });
+  res.json({ notificationPrefs: next });
 };

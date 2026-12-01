@@ -6,6 +6,7 @@ import { routeAiPrompt, AI_MODE_LABEL } from './aiRoute.js';
 import { monthLimits, shiftYm, monthBounds, paymentGroup, GROUP_LABEL, GROUP_ORDER } from './rentMonth.js';
 import { parseTypePeriod, addPeriod } from './expiryAutofill.js';
 import { israelToday, israelParts, calendarDay } from './israelTime.js';
+import { PREF_KEYS, PREF_LABELS, normalizePrefs, filterByPrefs, allowsItem } from './notificationPrefs.js';
 import { SEEN_KEY, SESSION_KEY, popupWindowOpen, planNativeToasts, dueTaskAlertItems, taskEventAlertItems, taskDeadlineArrived, resolveAlertTarget, alertToastPayload, summaryToastPayload, testToastPayloads } from './nativeNotify.js';
 import { pushSupported, syncPushSubscription, enablePhonePush, androidShellInfo, shellUpdateAvailable, registerServiceWorker, clearTopicNotifications } from './pushClient.js';
 
@@ -264,7 +265,7 @@ const runToasts = () => {
     const popupsOpen = popupWindowOpen();
     const firstOfSession = !sessionStorage.getItem(SESSION_KEY);
     if (popupsOpen) sessionStorage.setItem(SESSION_KEY, '1');
-    const toastSource = [...(state.user.role === 'Manager' ? dueTaskAlertItems(state.tasks) : state.alerts), ...taskEventAlertItems(state.tasks, meId(), state.user.role === 'Admin')];
+    const toastSource = filterByPrefs(state.user.notificationPrefs, [...(state.user.role === 'Manager' ? dueTaskAlertItems(state.tasks) : state.alerts), ...taskEventAlertItems(state.tasks, meId(), state.user.role === 'Admin')]);
     // Items with a set time of day (task reminders and timed deadlines) are not held to the 11:00 rule; everything else is.
     const plan = popupsOpen ? planNativeToasts(toastSource, { seenIds: seen, firstOfSession }) : planNativeToasts(toastSource.filter((x) => x.timed), { seenIds: seen, firstOfSession: false });
     if (plan.mode === 'summary') {
@@ -391,15 +392,16 @@ const dueTaskAlerts = () => state.tasks.filter((t) => taskDeadlineArrived(t));
 const meId = () => String(state.user?._id || state.user?.id || '');
 const isAssignedToMe = (task) => Boolean(task.assignedTo) && String(task.assignedTo?._id || task.assignedTo) === meId();
 // Completed assigned tasks the manager has not opened the tasks tab for yet (red dot).
-const unseenTaskCompletions = () => state.user?.role === 'Admin'
+const myPrefs = () => normalizePrefs(state.user?.notificationPrefs);
+const unseenTaskCompletions = () => state.user?.role === 'Admin' && myPrefs().tasks
   ? state.tasks.filter((task) => task.status === 'Done' && task.assignedTo && String(task.createdBy?._id || task.createdBy) === meId() && new Date(task.completedAt || 0) > new Date(state.user.lastTasksViewedAt || 0)).length
   : 0;
-const currentAlerts = () => (state.user?.role === 'Manager' ? dueTaskAlerts().map((t) => ({ _id: `task-${t._id}`, kind: 'Task', status: 'Open' })) : state.alerts.filter((a) => ['Open', 'In_Progress'].includes(a.status)));
+const currentAlerts = () => (state.user?.role === 'Manager' ? (myPrefs().tasks ? dueTaskAlerts().map((t) => ({ _id: `task-${t._id}`, kind: 'Task', status: 'Open' })) : []) : filterByPrefs(state.user?.notificationPrefs, state.alerts).filter((a) => ['Open', 'In_Progress'].includes(a.status)));
 const renderHeader = () => {
   const navItem = (page, label, icon, count, dot) => `<button data-page="${page}" class="${state.page === page ? 'selected' : ''}"${state.page === page ? ' aria-current="page"' : ''}><svg class="nav-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${count ? `<b class="nav-count" aria-label="${count} ממתינים">${count}</b>` : ''}${dot ? `<b class="nav-dot" aria-label="${dot} משימות הושלמו על ידי הצוות">${dot}</b>` : ''}</button>`;
   const isAdminUser = state.user.role === 'Admin';
   const openTasks = state.tasks.filter((task) => task.status !== 'Done').length;
-  headerActions.innerHTML = `<nav class="nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks, unseenTaskCompletions())}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="refreshData" title="רענון נתונים" aria-label="רענון נתונים"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
+  headerActions.innerHTML = `<nav class="nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks, unseenTaskCompletions())}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${!isAdminUser ? navItem('settings', 'הגדרות', NAV_ICONS.settings) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="refreshData" title="רענון נתונים" aria-label="רענון נתונים"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
   headerActions.querySelectorAll('[data-page]').forEach((button) => button.onclick = () => { state.page = button.dataset.page; state.branchId = null; render(); });
   document.getElementById('refreshData').onclick = () => refreshDataFromHeader();
   document.getElementById('logout').onclick = async () => { if (authTransition) return; authTransition = true; try { if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להתנתק שוב בעוד רגע.', 'danger'); return; } sessionGen++; renewing = null; try { await api('/api/auth/logout', androidShell ? { method: 'POST', body: JSON.stringify({ shell: 'android', refreshToken: storedShellRefresh() }) } : { method: 'POST' }); } catch {} endSession(); renderAuth(); } finally { authTransition = false; } };
@@ -429,7 +431,7 @@ const renderMobileNav = () => {
   const tab = (page, label, count, dot) => `<button data-mpage="${page}" class="${state.page === page ? 'selected' : ''}" ${state.page === page ? 'aria-current="page"' : ''}><i>${navIcon(page)}</i><span>${label}</span>${count ? `<em aria-label="${count} ממתינים">${count}</em>` : ''}${dot ? `<em class="nav-dot" aria-label="${dot} משימות הושלמו על ידי הצוות">${dot}</em>` : ''}</button>`;
   const moreItems = [['rent', 'שכירות'], ['report', 'דוחות'], ['settings', 'הגדרות וצוות']];
   const moreActive = moreItems.some(([page]) => state.page === page);
-  host.innerHTML = `<nav class="mobile-tabbar" aria-label="ניווט ראשי">${tab('branches', 'סניפים')}${tab('alerts', 'התראות', alertCount)}${tab('tasks', 'משימות', taskCount, unseenTaskCompletions())}${state.user.aiEnabled ? tab('ai', 'עוזר AI') : ''}${isAdmin ? `<button id="mobileMore" class="${moreActive ? 'selected' : ''}" aria-haspopup="true" aria-expanded="false"><i>${navIcon('more')}</i><span>עוד</span></button>` : ''}</nav>${isAdmin ? `<div class="mobile-more" id="mobileMoreSheet" hidden>${moreItems.map(([page, label]) => `<button data-mpage="${page}" class="${state.page === page ? 'selected' : ''}"><i>${navIcon(page)}</i>${label}</button>`).join('')}</div>` : ''}`;
+  host.innerHTML = `<nav class="mobile-tabbar" aria-label="ניווט ראשי">${tab('branches', 'סניפים')}${tab('alerts', 'התראות', alertCount)}${tab('tasks', 'משימות', taskCount, unseenTaskCompletions())}${state.user.aiEnabled ? tab('ai', 'עוזר AI') : ''}${!isAdmin ? tab('settings', 'הגדרות') : ''}${isAdmin ? `<button id="mobileMore" class="${moreActive ? 'selected' : ''}" aria-haspopup="true" aria-expanded="false"><i>${navIcon('more')}</i><span>עוד</span></button>` : ''}</nav>${isAdmin ? `<div class="mobile-more" id="mobileMoreSheet" hidden>${moreItems.map(([page, label]) => `<button data-mpage="${page}" class="${state.page === page ? 'selected' : ''}"><i>${navIcon(page)}</i>${label}</button>`).join('')}</div>` : ''}`;
   const sheet = document.getElementById('mobileMoreSheet');
   const moreButton = document.getElementById('mobileMore');
   const closeSheet = () => { if (sheet) sheet.hidden = true; moreButton?.setAttribute('aria-expanded', 'false'); };
@@ -704,7 +706,7 @@ const renderAi = (pending = false) => {
   if ((phone ? (keep.focus || (aiKeepFocus && !pending)) : !pending) && !box.disabled) { box.focus({ preventScroll: true }); box.setSelectionRange(box.value.length, box.value.length); aiKeepFocus = false; setKb(true); } else setKb(false);
   aiFitFn();
 };
-const render = () => { if (state.page !== 'ai') document.body.classList.remove('ai-kb'); resetScrollOnViewChange(); renderHeader(); clearTopicNotifications(state.page); if (state.page === 'alerts') return renderAlerts(); if (state.page === 'tasks') return renderTasks(); if (state.page === 'rent') return renderRent(); if (state.page === 'ai' && state.user.aiEnabled) return renderAi(); if (state.page === 'settings') return renderSettings(); if (state.page === 'report') return renderReport(); if (state.branchId) return renderBranch(); return renderBranches(); };
+const render = () => { if (state.page !== 'ai') document.body.classList.remove('ai-kb'); resetScrollOnViewChange(); renderHeader(); clearTopicNotifications(state.page); if (state.page === 'alerts') return renderAlerts(); if (state.page === 'tasks') return renderTasks(); if (state.page === 'rent') return renderRent(); if (state.page === 'ai' && state.user.aiEnabled) return renderAi(); if (state.page === 'settings') return state.user.role === 'Admin' ? renderSettings() : renderMySettings(); if (state.page === 'report') return renderReport(); if (state.branchId) return renderBranch(); return renderBranches(); };
 
 // Completeness of a daycare branch = the approvals it should hold (every
 // active type defined for all branches plus types defined for this branch)
@@ -1031,14 +1033,15 @@ const renderReport = () => {
 };
 
 const renderManagerAlerts = () => {
-  const due = dueTaskAlerts().sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
+  const due = (myPrefs().tasks ? dueTaskAlerts() : []).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
   app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">מרכז טיפול</div><h2>התראות</h2><p>כאן מופיעות משימות שיצרתם בעצמכם והגיע מועד היעד שלהן. התראות על אישורים ושכירות מטופלות על ידי מנהל המערכת.</p></div><span class="inbox-total">${due.length} ממתינות לטיפול</span></section>${pushBannerHtml()}<section class="panel"><div class="alert-list">${due.length ? due.map((t) => `<article class="alert-card" style="display:block"><div style="width:100%"><strong>${esc(t.title)}</strong><div class="muted">מועד יעד: ${esc(date(t.dueDate))}${t.dueTime ? ` ${esc(t.dueTime)}` : ''}${t.branchId?.name ? ` · ${esc(t.branchId.name)}` : ''}</div></div></article>`).join('') : '<div class="empty-state"><strong>אין משימות שהגיע מועדן</strong><div class="muted">משימות שיצרתם יופיעו כאן כשיגיע מועד היעד שהגדרתם.</div></div>'}</div><button class="secondary" id="mgrGoTasks" type="button">למשימות שלי</button></section>`;
   document.getElementById('mgrGoTasks').onclick = () => { state.page = 'tasks'; render(); };
   wirePushBanner();
 };
 const renderAlerts = () => {
   if (state.user?.role === 'Manager') return renderManagerAlerts();
-  const open = state.alerts.filter((a) => ['Open', 'In_Progress'].includes(a.status)); const done = state.alerts.filter((a) => ['Resolved', 'Dismissed'].includes(a.status));
+  const visible = filterByPrefs(state.user?.notificationPrefs, state.alerts);
+  const open = visible.filter((a) => ['Open', 'In_Progress'].includes(a.status)); const done = visible.filter((a) => ['Resolved', 'Dismissed'].includes(a.status));
   app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">מרכז טיפול</div><h2>התראות</h2><p>תזכורות חידוש אישורים וסיום סדרות תשלום נשמרות כאן עד לסגירת הטיפול.</p></div><span class="inbox-total">${open.length} ממתינות לטיפול</span></section>${pushBannerHtml()}<section class="panel"><div class="section-heading"><div><h3>ממתינות לטיפול</h3><p>אישורים וסדרות צ'קים: 30 יום, 7 ימים וביום הפקיעה</p></div></div>${open.length ? `<div class="alert-list">${open.map((item) => alertCard(item)).join('')}</div>` : `<div class="empty-state small"><span>✓</span><h3>אין התראות פתוחות</h3><p>כל ההתראות טופלו. נעדכן אתכם כשיגיע מועד חידוש.</p></div>`}</section><section class="panel"><details><summary>התראות שטופלו (${done.length})</summary><div class="alert-list archived">${done.map((item) => alertCard(item, true)).join('') || '<p class="muted">אין עדיין התראות שטופלו.</p>'}</div></details></section>`;
   collapseList(app.querySelector('.alert-list:not(.archived)'), { itemSelector: '.alert-card', limit: LIST_LIMITS.card, key: 'alerts-open' });
   collapseList(app.querySelector('.alert-list.archived'), { itemSelector: '.alert-card', limit: LIST_LIMITS.card, key: 'alerts-done' });
@@ -1078,7 +1081,7 @@ const alertCard = (item, archived = false) => {
     const detail = isSeries
       ? `${name} · הסדרה מסתיימת ב־${date(item.seriesEndDate)} - מומלץ להנפיק סדרה חדשה`
       : `${name} · ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`;
-    return `<article class="alert-card ${isSeries ? 'urgent' : ''}"><div class="alert-marker ${isSeries ? 'warning' : 'blue'}">₪</div><div class="alert-copy"><div class="alert-heading"><strong>${title}</strong><span class="status-pill ${isSeries ? 'warning' : 'neutral'}">${isSeries ? ({ week_before_series_end: 'שבוע מראש', series_end_day: 'היום' }[item.rentTrigger] || '30 יום מראש') : 'שבוע מראש'}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-rent="1">${detail}</button></p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
+    return `<article class="alert-card ${isSeries ? 'urgent' : ''}"><div class="alert-marker ${isSeries ? 'warning' : 'blue'}">₪</div><div class="alert-copy"><div class="alert-heading"><strong>${title}</strong><span class="status-pill ${isSeries ? 'warning' : 'neutral'}">${isSeries ? ({ week_before_series_end: 'שבוע מראש', series_end_day: 'היום' }[item.rentTrigger] || '30 יום מראש') : (item.rentTrigger === 'day_before_due' ? 'יום מראש' : 'שבוע מראש')}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-rent="1">${detail}</button></p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
   }
   const license = item.licenseId || {}; const kind = item.triggerDays === 30 ? '30 יום מראש' : item.triggerDays === 7 ? 'שבוע מראש' : 'היום';
   return `<article class="alert-card ${item.triggerDays === 0 ? 'urgent' : ''}"><div class="alert-marker ${item.triggerDays === 0 ? 'danger' : item.triggerDays === 7 ? 'warning' : 'blue'}">${item.triggerDays === 0 ? '!' : '◷'}</div><div class="alert-copy"><div class="alert-heading"><strong>${esc(typeName(license.licenseTypeId))}</strong><span class="status-pill ${item.triggerDays === 0 ? 'danger' : item.triggerDays === 7 ? 'warning' : 'neutral'}">${kind}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-branch="${item.branchId?._id || item.branchId}">${esc(branchName(item.branchId))}</button> · פקיעה ${date(license.expiryDate)}</p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
@@ -1652,11 +1655,41 @@ const runNotificationSelfTest = () => {
   });
 };
 
+// ----- בחירת סוגי התראות (הגדרות) -----
+// Every user picks which notifications he receives; changes save at once and
+// apply to push, in-app alerts, badges and desktop toasts.
+const notificationPrefsPanelHtml = () => {
+  const prefs = myPrefs();
+  const keys = state.user.role === 'Admin' ? PREF_KEYS : ['tasks'];
+  return `<section class="panel notif-prefs" id="notifPrefs"><div class="section-heading"><div><h3>ההתראות שלי</h3><p>בחרו אילו התראות לקבל, בטלפון, בתוכנה ובאתר. אפשר לבחור הכול, חלק, או כלום, ולשנות בכל רגע.</p></div></div><div class="settings-types">${keys.map((key) => `<label class="settings-type notif-row"><span>${esc(PREF_LABELS[key].title)}<small>${esc(PREF_LABELS[key].hint)}</small></span><input type="checkbox" class="switch" data-pref="${key}" ${prefs[key] ? 'checked' : ''} aria-label="${esc(PREF_LABELS[key].title)}"></label>`).join('')}</div></section>`;
+};
+const bindNotificationPrefs = () => {
+  app.querySelectorAll('input[data-pref]').forEach((box) => {
+    box.onchange = async () => {
+      const key = box.dataset.pref; const value = box.checked;
+      box.disabled = true;
+      try {
+        const r = await api('/api/users/me/notification-prefs', { method: 'PUT', body: JSON.stringify({ [key]: value }) });
+        state.user.notificationPrefs = r.notificationPrefs;
+        { try { state.alerts = await api('/api/notifications'); } catch { /* badge refreshes on next load */ } }
+        renderHeader();
+        toast(value ? 'ההתראות הופעלו' : 'ההתראות כובו', 'success');
+      } catch (error) { box.checked = !value; toast(error.message, 'danger'); }
+      box.disabled = false;
+    };
+  });
+};
+const renderMySettings = async () => {
+  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">החשבון שלי</div><h2>הגדרות</h2><p>בחרו אילו התראות תרצו לקבל.</p></div></section><section class="settings-grid">${notificationPrefsPanelHtml()}</section>`;
+  bindNotificationPrefs();
+};
+
 const renderSettings = async () => {
   let users;
   try { users = await api('/api/users'); } catch (error) { if (error.stale) return; app.innerHTML = `<section class="panel"><h3>לא ניתן לטעון את ההגדרות</h3><p>${esc(error.message)}</p><button class="secondary" id="retrySettings">ניסיון חוזר</button>${retryNote()}</section>`; document.getElementById('retrySettings').onclick = markRetry(renderSettings); return; }
-  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">ניהול החשבון</div><h2>הגדרות וצוות</h2><p>הגדירו את האישורים הנדרשים והחליטו למי יש גישה לכל סניף.</p></div></section><section class="settings-grid"><section class="panel"><div class="section-heading"><div><h3>סוגי אישורים</h3><p>לכל הסניפים או לסניף מסוים</p></div><button class="primary small-btn" id="newType">＋ סוג אישור</button></div><div class="settings-types" id="typeList">${state.types.map((type, i) => `<div class="settings-type"${i >= 7 ? ' data-extra-type hidden' : ''}><span>${esc(type.name)}<small>${type.branchId ? `רק ${esc(branchName(type.branchId))}` : 'כל הסניפים'}</small></span><button class="text-button danger-text" data-remove-type="${type._id}">הסרה</button></div>`).join('') || '<p class="muted">עדיין לא הוגדרו סוגי אישורים.</p>'}</div>${state.types.length > 7 ? `<button class="secondary small-btn full" id="toggleTypes">${collapseLabel(state.types.length - 7, false)}</button>` : ''}</section><section class="panel"><div class="section-heading"><div><h3>משתמשים</h3><p>משתמשים יכולים לטפל באישורים בסניפים שהוקצו להם</p></div><button class="primary small-btn" id="newUser">＋ הוספת משתמש</button></div><div class="settings-types" id="userList">${users.map((u) => `<div class="settings-type"><span>${esc(u.name)}<small>${esc(u.email)} · ${u.role === 'Admin' ? 'גישה מלאה לכל הסניפים' : (u.accessibleBranches || []).map((b) => esc(b.name)).join(', ') || 'ללא סניפים'}</small></span><b class="role-label">${u.role === 'Admin' ? 'מנהל שותף' : 'משתמש'}${u.aiEnabled ? ' · AI' : ''}</b></div>`).join('') || '<p class="muted">אין עדיין משתמשים נוספים.</p>'}</div></section><section class="panel"><div class="section-heading"><div><h3>בדיקת התראות</h3><p>שליחת שלוש התראות בדיקה של Windows (אישור, שכירות וסיכום). ההתראות מסומנות כבדיקה ולא יוצרות שום נתון אמיתי. הן יקפצו 10 שניות אחרי הלחיצה, כך שאפשר לסגור את החלון ב־X ולבדוק שהן מגיעות גם כשהתוכנה מוסתרת. לחיצה על התראה מחזירה לתוכנה ופותחת את המסך המתאים.</p></div><button class="primary small-btn" id="testToasts">שליחת התראות בדיקה</button></div></section><section class="panel"><div class="section-heading"><div><h3>התראות לטלפון</h3><p>שליחת התראת בדיקה אחת לטלפון שממנו נכנסתם עכשיו (מסומנת כבדיקה, לא נתון אמיתי). דורש קודם הפעלת התראות בטלפון דרך הבאנר במסך ההתראות.</p></div><button class="primary small-btn" id="testPhonePush">שליחת התראת בדיקה לטלפון</button></div></section></section>`;
+  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">ניהול החשבון</div><h2>הגדרות וצוות</h2><p>הגדירו את האישורים הנדרשים והחליטו למי יש גישה לכל סניף.</p></div></section><section class="settings-grid">${notificationPrefsPanelHtml()}<section class="panel"><div class="section-heading"><div><h3>סוגי אישורים</h3><p>לכל הסניפים או לסניף מסוים</p></div><button class="primary small-btn" id="newType">＋ סוג אישור</button></div><div class="settings-types" id="typeList">${state.types.map((type, i) => `<div class="settings-type"${i >= 7 ? ' data-extra-type hidden' : ''}><span>${esc(type.name)}<small>${type.branchId ? `רק ${esc(branchName(type.branchId))}` : 'כל הסניפים'}</small></span><button class="text-button danger-text" data-remove-type="${type._id}">הסרה</button></div>`).join('') || '<p class="muted">עדיין לא הוגדרו סוגי אישורים.</p>'}</div>${state.types.length > 7 ? `<button class="secondary small-btn full" id="toggleTypes">${collapseLabel(state.types.length - 7, false)}</button>` : ''}</section><section class="panel"><div class="section-heading"><div><h3>משתמשים</h3><p>משתמשים יכולים לטפל באישורים בסניפים שהוקצו להם</p></div><button class="primary small-btn" id="newUser">＋ הוספת משתמש</button></div><div class="settings-types" id="userList">${users.map((u) => `<div class="settings-type"><span>${esc(u.name)}<small>${esc(u.email)} · ${u.role === 'Admin' ? 'גישה מלאה לכל הסניפים' : (u.accessibleBranches || []).map((b) => esc(b.name)).join(', ') || 'ללא סניפים'}</small></span><b class="role-label">${u.role === 'Admin' ? 'מנהל שותף' : 'משתמש'}${u.aiEnabled ? ' · AI' : ''}</b></div>`).join('') || '<p class="muted">אין עדיין משתמשים נוספים.</p>'}</div></section><section class="panel"><div class="section-heading"><div><h3>בדיקת התראות</h3><p>שליחת שלוש התראות בדיקה של Windows (אישור, שכירות וסיכום). ההתראות מסומנות כבדיקה ולא יוצרות שום נתון אמיתי. הן יקפצו 10 שניות אחרי הלחיצה, כך שאפשר לסגור את החלון ב־X ולבדוק שהן מגיעות גם כשהתוכנה מוסתרת. לחיצה על התראה מחזירה לתוכנה ופותחת את המסך המתאים.</p></div><button class="primary small-btn" id="testToasts">שליחת התראות בדיקה</button></div></section><section class="panel"><div class="section-heading"><div><h3>התראות לטלפון</h3><p>שליחת התראת בדיקה אחת לטלפון שממנו נכנסתם עכשיו (מסומנת כבדיקה, לא נתון אמיתי). דורש קודם הפעלת התראות בטלפון דרך הבאנר במסך ההתראות.</p></div><button class="primary small-btn" id="testPhonePush">שליחת התראת בדיקה לטלפון</button></div></section></section>`;
   collapseList(document.getElementById('userList'), { itemSelector: '.settings-type', limit: LIST_LIMITS.row, key: 'users' });
+  bindNotificationPrefs();
   document.getElementById('testToasts').onclick = runNotificationSelfTest;
   document.getElementById('testPhonePush').onclick = async () => {
     try {

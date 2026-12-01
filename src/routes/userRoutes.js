@@ -1,7 +1,7 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { body } from 'express-validator';
-import { loginUser, registerUser, getCurrentUser, createManagedUser, listManagedUsers } from '../controllers/userController.js';
+import { loginUser, registerUser, getCurrentUser, createManagedUser, listManagedUsers, updateNotificationPrefs } from '../controllers/userController.js';
 import { forgotPassword, resetPassword } from '../controllers/passwordResetController.js';
 import { protect, authorizeRoles } from '../middleware/authMiddleware.js';
 import { handleValidation } from '../middleware/validationMiddleware.js';
@@ -52,6 +52,7 @@ router.post('/password/reset', passwordResetLimiter, [
 ], asyncHandler(resetPassword));
 router.post('/register', loginLimiter, [body('name').trim().notEmpty(), body('email').isEmail(), body('password').custom((pw) => !passwordPolicyError(pw)).withMessage(PASSWORD_POLICY_MESSAGE), handleValidation], asyncHandler(registerUser));
 router.get('/me', asyncHandler(protect), asyncHandler(getCurrentUser));
+router.put('/me/notification-prefs', asyncHandler(protect), asyncHandler(updateNotificationPrefs));
 router.get('/', asyncHandler(protect), authorizeRoles('Admin'), asyncHandler(listManagedUsers));
 router.post('/', asyncHandler(protect), authorizeRoles('Admin'), [body('name').trim().notEmpty(), body('email').isEmail(), body('password').custom((pw) => !passwordPolicyError(pw)).withMessage(PASSWORD_POLICY_MESSAGE), body('role').optional().isIn(['Admin', 'Manager']), body('accessibleBranches').optional().isArray(), body('aiEnabled').optional().isBoolean(), handleValidation], asyncHandler(createManagedUser));
 export default router;

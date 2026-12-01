@@ -4,6 +4,7 @@ import Task from '../models/Task.js';
 import User from '../models/User.js';
 import PushDispatch from '../models/PushDispatch.js';
 import { pushToUsers } from './pushService.js';
+import { normalizePrefs, filterByPrefs } from '../../frontend/notificationPrefs.js';
 import { popupWindowOpen, dueTaskAlertItems, alertToastPayload, summaryToastPayload } from '../../frontend/nativeNotify.js';
 
 // Phone push dispatcher. Mirrors the desktop toast policy (nativeNotify.js):
@@ -27,8 +28,10 @@ const TASKS_URL = '/?page=tasks';
 export const pushTaskEvent = async (key, userIds, payload, send) => {
   const done = await alreadyDispatched([key]);
   if (done.has(key)) return { pushed: 0 };
-  const ids = userIds.map((id) => String(id));
-  if (!ids.length) return { pushed: 0 };
+  // Only users who chose to receive task notifications are pushed.
+  const optedIn = await User.find({ _id: { $in: userIds } }).select('_id notificationPrefs');
+  const ids = optedIn.filter((u) => normalizePrefs(u.notificationPrefs).tasks).map((u) => String(u._id));
+  if (!ids.length) { await markDispatched([key], 'task'); return { pushed: 0 }; }
   await pushToUsers(ids, payload, send);
   await markDispatched([key], 'task');
   return { pushed: ids.length };
@@ -49,8 +52,7 @@ const markDispatched = async (keys, kind) => {
 // License/rent alerts belong to every full-access user of the account (the
 // general admin and co-managers), exactly like the notifications inbox.
 const adminAudience = async (adminId) => {
-  const users = await User.find({ role: 'Admin', $or: [{ _id: adminId }, { adminId }] }).select('_id');
-  return users.map((user) => user._id);
+  return User.find({ role: 'Admin', $or: [{ _id: adminId }, { adminId }] }).select('_id notificationPrefs');
 };
 
 // Day-based account alerts (permits + rent). Cold start (nothing ever pushed
@@ -81,20 +83,25 @@ const dispatchAccountAlerts = async (now, send) => {
   for (const [adminId, group] of byAdmin) {
     const audience = await adminAudience(adminId);
     if (!audience.length) continue;
-    // Several new alerts at once (typical on the first run after enabling
-    // push) collapse into one summary instead of a burst of banners.
-    // The tag is per TOPIC, not per item: the phone replaces the previous
-    // notification of the same topic instead of stacking them, and the app
-    // clears a topic's tray entry when its screen is opened.
-    let payload;
-    if (group.length === 1) {
-      const p = alertToastPayload(group[0].item, HELPERS);
-      payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: group[0].item.kind === 'Rent' ? 'topic:rent' : 'topic:licenses' };
-    } else {
-      const p = summaryToastPayload(group.length);
-      payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: 'topic:alerts' };
+    for (const user of audience) {
+      // Each user is pushed only the kinds he chose (approvals / rent).
+      const mine = group.filter((x) => filterByPrefs(user.notificationPrefs, [x.item]).length);
+      if (!mine.length) continue;
+      // Several new alerts at once (typical on the first run after enabling
+      // push) collapse into one summary instead of a burst of banners.
+      // The tag is per TOPIC, not per item: the phone replaces the previous
+      // notification of the same topic instead of stacking them, and the app
+      // clears a topic's tray entry when its screen is opened.
+      let payload;
+      if (mine.length === 1) {
+        const p = alertToastPayload(mine[0].item, HELPERS);
+        payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: mine[0].item.kind === 'Rent' ? 'topic:rent' : 'topic:licenses' };
+      } else {
+        const p = summaryToastPayload(mine.length);
+        payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: 'topic:alerts' };
+      }
+      await pushToUsers([user._id], payload, send);
     }
-    await pushToUsers(audience, payload, send);
     await markDispatched(group.map((x) => x.key), 'account');
     pushed += group.length;
   }
@@ -113,6 +120,8 @@ const dispatchTaskAlerts = async (now, send) => {
     if (!byUser.has(uid)) byUser.set(uid, []);
     byUser.get(uid).push(task);
   }
+  const prefUsers = await User.find({ _id: { $in: [...byUser.keys()] } }).select('_id notificationPrefs');
+  const tasksOptedIn = new Set(prefUsers.filter((u) => normalizePrefs(u.notificationPrefs).tasks).map((u) => String(u._id)));
   let pushed = 0;
   for (const [userId, userTasks] of byUser) {
     const items = dueTaskAlertItems(userTasks.map((t) => ({ ...t.toObject(), editable: true })), now);
@@ -121,6 +130,11 @@ const dispatchTaskAlerts = async (now, send) => {
     const keys = allowed.map((item) => `task:${item._id}:${userId}`);
     const done = await alreadyDispatched(keys);
     const fresh = allowed.filter((item, i) => !done.has(keys[i]));
+    if (!tasksOptedIn.has(userId)) {
+      // Opted out: nothing is pushed, but the reminders count as handled so turning tasks back on never bursts old ones.
+      await markDispatched(fresh.map((item) => `task:${item._id}:${userId}`), 'task');
+      continue;
+    }
     for (const item of fresh) {
       const p = alertToastPayload(item, HELPERS);
       await pushToUsers([userId], { title: p.title, body: p.body, url: TASKS_URL, tag: 'topic:tasks' }, send);

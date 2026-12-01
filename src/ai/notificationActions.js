@@ -19,7 +19,7 @@ const MAX_ACTIONS = 20;
 const SYSTEM = 'אתה עוזר בניהול התראות ב-KinderGuard. קיבלת רשימת התראות. החזר JSON בלבד: {"summary":"...","actions":[{"type":"set_notification_status","notificationId":"id","kind":"License"|"Rent","status":"Open"|"In_Progress"|"Resolved"|"Dismissed"}]}. עד 20 פעולות. השתמש רק במזהים מהרשימה ואל תנחש התראה לא ברורה. אם הבקשה לא ברורה החזר actions ריק.';
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 const TRIG = { 30: 'עד 30 יום לפקיעה', 7: 'עד 7 ימים לפקיעה', 0: 'פג תוקף' };
-const RTRIG = { week_before_due: 'תשלום שכירות בעוד שבוע', month_before_series_end: 'סיום סדרת תשלומים בעוד חודש', week_before_series_end: 'סיום סדרת תשלומים בעוד שבוע', series_end_day: 'סדרת תשלומים מסתיימת היום' };
+const RTRIG = { week_before_due: 'תשלום שכירות בעוד שבוע', day_before_due: 'תשלום שכירות מחר', month_before_series_end: 'סיום סדרת תשלומים בעוד חודש', week_before_series_end: 'סיום סדרת תשלומים בעוד שבוע', series_end_day: 'סדרת תשלומים מסתיימת היום' };
 
 export const sanitizeNotificationActions = (raw, items) => {
   let o; try { o = JSON.parse(String(raw).replace(/^```(?:json)?\s*|\s*```$/g, '').trim()); } catch { o = {}; }

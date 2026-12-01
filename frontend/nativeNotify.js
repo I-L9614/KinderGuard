@@ -118,7 +118,7 @@ export const alertToastPayload = (item, { typeName, branchName, date, money }) =
     const isSeries = ['month_before_series_end', 'week_before_series_end', 'series_end_day'].includes(item.rentTrigger);
     const name = item.branchName || branchName(item.branchId);
     return {
-      title: isSeries ? "KinderGuard · סדרת צ'קים מסתיימת" : 'KinderGuard · תשלום שכירות קרוב',
+      title: isSeries ? "KinderGuard · סדרת צ'קים מסתיימת" : (item.rentTrigger === 'day_before_due' ? 'KinderGuard · תשלום שכירות מחר' : 'KinderGuard · תשלום שכירות קרוב'),
       body: isSeries
         ? `${name} · הסדרה מסתיימת ב־${date(item.seriesEndDate)}`
         : `${name} · ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`,

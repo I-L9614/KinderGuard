@@ -148,7 +148,17 @@ export const generateDueRentReminders = async () => {
   const today = dayStart();
   const inMonth = new Date(today.getTime() + MONTH_BEFORE_DAYS * DAYS);
 
-  // Per-payment "about to be charged" reminders are retired: only things about to expire (series / agreements, licenses) alert.
+  // Per-payment "about to be charged" reminder: only the day before the due date (the old week-before one stays retired).
+  // Whether a user sees or is pushed it is their own notification choice (rentCharge), not a server-wide switch.
+  const tomorrow = new Date(today.getTime() + DAYS);
+  const dueTomorrow = await RentPayment.find({ status: { $in: ['Pending', 'Handed'] }, dueDate: { $gte: tomorrow, $lt: new Date(tomorrow.getTime() + DAYS) } });
+  for (const payment of dueTomorrow) {
+    await RentReminder.updateOne(
+      { rentPaymentId: payment._id, rentTrigger: 'day_before_due' },
+      { $setOnInsert: { adminId: payment.adminId, branchId: payment.branchId, branchName: payment.branchName, rentAgreementId: payment.agreementId, rentPaymentId: payment._id, rentTrigger: 'day_before_due', dueDate: payment.dueDate, amount: payment.amount, method: payment.method, status: 'Open' } },
+      { upsert: true },
+    );
+  }
   // One alert per agreement. Its end is the series end date; when none was entered, the due date of the last cheque of its series.
   const withSeries = await RentAgreement.find({
     status: 'Active',

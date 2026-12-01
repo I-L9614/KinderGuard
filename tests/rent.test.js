@@ -318,7 +318,9 @@ describe('Rent module', () => {
     const agreement = await RentAgreement.findOne({ branchId, frequency: 'monthly' });
     await generateDueRentReminders();
     const payment = await RentPayment.findOne({ agreementId: agreement._id }).sort({ dueDate: 1 });
-    expect(await RentReminder.countDocuments({ rentPaymentId: { $ne: null } })).toBe(0); // first payment is 5 days out: formerly got a reminder
+    // The week-before reminder stays retired. Only a payment due TOMORROW gets a day_before_due reminder (users opt in to seeing it).
+    expect(await RentReminder.countDocuments({ rentTrigger: 'week_before_due' })).toBe(0);
+    expect(await RentReminder.countDocuments({ rentPaymentId: { $ne: null }, rentTrigger: { $ne: 'day_before_due' } })).toBe(0);
     await seedLegacyReminders();
     const reminder = await RentReminder.findOne({ rentPaymentId: payment._id, rentTrigger: 'week_before_due' });
     expect(reminder.status).toBe('Open');
