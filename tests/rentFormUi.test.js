@@ -166,6 +166,6 @@ describe('rent agreement form: upfront cheque series follows the cadence', () =>
 
   it('states that depositing a series does not mark any payment as cleared', () => {
     openSeries();
-    expect(document.getElementById('seriesWrap').textContent).toContain('לא מסמנת תשלום כנפרע');
+    expect(document.getElementById('seriesWrap').textContent).toContain('נחשבים כנמסרו');
   });
 });

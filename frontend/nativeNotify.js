@@ -116,10 +116,13 @@ export const alertToastPayload = (item, { typeName, branchName, date, money }) =
   if (item.kind === 'TaskDone') return { title: 'KinderGuard · משימה שהקצית הושלמה', body: `${item.title}${item.fromName ? ` · בוצע על ידי ${item.fromName}` : ''}`, target: { id: item._id, kind: 'TaskDone' } };
   if (item.kind === 'Rent') {
     const isSeries = ['month_before_series_end', 'week_before_series_end', 'series_end_day'].includes(item.rentTrigger);
+    const isLease = ['month_before_lease_end', 'week_before_lease_end', 'lease_end_day'].includes(item.rentTrigger);
     const name = item.branchName || branchName(item.branchId);
     return {
-      title: isSeries ? "KinderGuard · סדרת צ'קים מסתיימת" : (item.rentTrigger === 'day_before_due' ? 'KinderGuard · תשלום שכירות מחר' : 'KinderGuard · תשלום שכירות קרוב'),
-      body: isSeries
+      title: isLease ? 'KinderGuard · הסכם שכירות מסתיים' : isSeries ? "KinderGuard · סדרת צ'קים מסתיימת" : (item.rentTrigger === 'day_before_due' ? 'KinderGuard · תשלום שכירות מחר' : 'KinderGuard · תשלום שכירות קרוב'),
+      body: isLease
+        ? `${name} · ההסכם מסתיים ב־${date(item.seriesEndDate)}`
+        : isSeries
         ? `${name} · הסדרה מסתיימת ב־${date(item.seriesEndDate)}`
         : `${name} · ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`,
       target: { id: item._id, kind: 'Rent', branchId, rentAgreementId: item.rentAgreementId, rentPaymentId: item.rentPaymentId },

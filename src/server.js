@@ -5,7 +5,7 @@ import { cleanupExpiredRefreshTokens } from './controllers/authController.js';
 import { reconcileBranchDeletions, reconcilePendingFileDeletions } from './services/licenseCleanup.js';
 import { generateDueNotifications } from './controllers/notificationController.js';
 import { dispatchDuePushes } from './services/pushDispatcher.js';
-import { scheduleAllRentPayments, generateDueRentReminders, reconcileRentPaymentGroups, reconcileAuthorityDeleteGuards, reconcileGuardedAgreementCreates } from './controllers/rentController.js';
+import { scheduleAllRentPayments, generateDueRentReminders, reconcileRentPaymentGroups, reconcileAuthorityDeleteGuards, reconcileGuardedAgreementCreates, applySeriesHandoverToAll } from './controllers/rentController.js';
 import { refreshLicenseStatuses } from './controllers/licenseController.js';
 import { fileURLToPath } from 'url';
 
@@ -47,6 +47,9 @@ export const startServer = async () => {
     await refreshLicenseStatuses();
     await generateDueNotifications();
     await scheduleAllRentPayments();
+    // Pending payments inside a deposited cheque series' window were handed
+    // over with the deposit (also covers series recorded before the rule).
+    await applySeriesHandoverToAll();
     await reconcileRentPaymentGroups();
     await reconcileAuthorityDeleteGuards();
     await reconcileGuardedAgreementCreates();

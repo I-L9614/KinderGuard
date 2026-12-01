@@ -10,7 +10,7 @@ export const PREF_LABELS = {
   tasks: { title: 'משימות', hint: 'תזכורות מועד, משימה חדשה שהוקצתה אליי ומשימה שהקציתי והושלמה' },
   approvals: { title: 'אישורים שעומדים לפוג', hint: 'אישורים שמתקרב מועד פקיעתם (30 ימים, 7 ימים והיום עצמו)' },
   rentCharge: { title: 'תשלום שכירות שעומד לרדת', hint: 'תשלום שכירות שעומד להיגבות, ביום שלפני מועד התשלום' },
-  rentEnd: { title: 'הסכם שכירות שעומד להסתיים', hint: 'הסכם או סדרת צ׳קים שמתקרב מועד סיומם (30 ימים, 7 ימים והיום עצמו)' },
+  rentEnd: { title: 'הסכם שכירות שעומד להסתיים', hint: 'סיום הסכם השכירות, או סיום הצ׳קים שהופקדו מראש (30 ימים, 7 ימים והיום עצמו)' },
 };
 
 // Defaults: everything on except rentCharge (rent payment about to be charged), which each user turns on himself.
@@ -25,7 +25,7 @@ export const normalizePrefs = (raw) => {
 export const prefKeyForItem = (item) => {
   const kind = item?.kind;
   if (kind === 'License') return 'approvals';
-  if (kind === 'Rent') return ['month_before_series_end', 'week_before_series_end', 'series_end_day'].includes(item?.rentTrigger) ? 'rentEnd' : 'rentCharge';
+  if (kind === 'Rent') return ['month_before_series_end', 'week_before_series_end', 'series_end_day', 'month_before_lease_end', 'week_before_lease_end', 'lease_end_day'].includes(item?.rentTrigger) ? 'rentEnd' : 'rentCharge';
   if (['Task', 'TaskReminder', 'TaskAssigned', 'TaskDone'].includes(kind)) return 'tasks';
   return null;
 };

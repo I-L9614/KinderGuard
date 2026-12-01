@@ -460,7 +460,7 @@ const iso = (x) => `\u2068${x}\u2069`;
 const cmpLines = (label, cur, next) => [`${label} נוכחי: ${iso(cur)}`, `${label} מוצע: ${iso(next)}`];
 const bval = (k, v) => (v === '' || v == null || (Array.isArray(v) && !v.length) ? 'ריק' : k === 'kind' ? ({ daycare: 'מעון', property: 'נכס / משרד' }[v] || v) : k === 'status' ? (BRANCH_STATUS[v] || v) : Array.isArray(v) ? v.join(', ') : v);
 const BRANCH_STATUS = { Active: 'פעיל', Pending_License: 'ממתין לרישיון', Suspended: 'מושעה' };
-const AGR_FIELD = { monthlyAmount: 'סכום חודשי (גם בתדירות רבעונית או שנתית)', quarterlyAmount: 'סכום תשלום רבעוני', chequeSeries: 'סדרת צ׳קים מופקדת', annualAmount: 'סכום תשלום שנתי', frequency: 'תדירות', paymentMethod: 'אמצעי תשלום', firstDueDate: 'תאריך פרעון ראשון', direction: 'כיוון' };
+const AGR_FIELD = { monthlyAmount: 'סכום חודשי (גם בתדירות רבעונית או שנתית)', quarterlyAmount: 'סכום תשלום רבעוני', chequeSeries: 'צ׳קים מופקדים מראש', endDate: 'תאריך סיום ההסכם', annualAmount: 'סכום תשלום שנתי', frequency: 'תדירות', paymentMethod: 'אמצעי תשלום', firstDueDate: 'תאריך פרעון ראשון', direction: 'כיוון' };
 const AGR_VAL = { monthly: 'חודשי', quarterly: 'רבעוני', annual: 'שנתי', custom: 'מותאם', cheque: 'צ׳ק', transfer: 'העברה', incoming: 'הרשות משלמת לכם', outgoing: 'אתם משלמים לגוף התשלום' };
 const csTxt = (v) => (v && typeof v === 'object' ? `הופקדו ${v.depositedCount} צ׳קים · התחלה: ${v.seriesStartDate || 'לא הוגדר'} · סיום: ${v.seriesEndDate}` : v);
 const AR = (v) => (v && typeof v === 'object' ? csTxt(v) : v === null || v === undefined || v === '' ? 'לא הוגדר' : (AGR_VAL[v] || v));
@@ -1055,6 +1055,7 @@ const renderAlerts = () => {
   wirePushBanner();
 };
 const SERIES_TRIGGERS = ['month_before_series_end', 'week_before_series_end', 'series_end_day'];
+const LEASE_TRIGGERS = ['month_before_lease_end', 'week_before_lease_end', 'lease_end_day'];
 const alertActionsHtml = (item) => `<div class="alert-actions"><button class="secondary small-btn" data-id="${item._id}" data-alert-action="In_Progress">${item.status === 'In_Progress' ? 'בטיפול ✓' : 'התחל טיפול'}</button><button class="secondary small-btn" data-alert-task="${item._id}" title="פתיחת משימה לטיפול בהתראה">＋ משימה</button><button class="primary small-btn" data-id="${item._id}" data-alert-action="Resolved">סימון כטופל</button></div>`;
 
 // Builds the task form prefill for "＋ משימה" on an alert: title, due date and
@@ -1063,7 +1064,9 @@ const alertTaskPrefill = (item) => {
   const branchId = item.branchId?._id || item.branchId || '';
   if (item.kind === 'Rent') {
     const isSeries = SERIES_TRIGGERS.includes(item.rentTrigger);
+    const isLease = LEASE_TRIGGERS.includes(item.rentTrigger);
     const name = item.branchName || branchName(item.branchId);
+    if (isLease) return { title: `סיום הסכם שכירות - ${name}`, notes: `נוצר מהתראה: ההסכם מסתיים ב־${date(item.seriesEndDate)}`, dueDate: item.seriesEndDate || null, branchId };
     return isSeries
       ? { title: `הנפקת סדרת צ'קים חדשה - ${name}`, notes: `נוצר מהתראה: הסדרה מסתיימת ב־${date(item.seriesEndDate)}`, dueDate: item.seriesEndDate || null, branchId }
       : { title: `תשלום שכירות - ${name}`, notes: `נוצר מהתראה: ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`, dueDate: item.dueDate || null, branchId };
@@ -1076,12 +1079,16 @@ const alertCard = (item, archived = false) => {
   const stateLabel = { Open: 'חדש', In_Progress: 'בטיפול', Resolved: 'טופל', Dismissed: 'הושתק' }[item.status];
   if (item.kind === 'Rent') {
     const isSeries = SERIES_TRIGGERS.includes(item.rentTrigger);
-    const title = isSeries ? 'סדרת צ\'קים מסתיימת' : 'תשלום שכירות קרוב';
+    const isLease = LEASE_TRIGGERS.includes(item.rentTrigger);
+    const isEnding = isSeries || isLease;
+    const title = isLease ? 'הסכם שכירות מסתיים' : isSeries ? 'סדרת צ\'קים מסתיימת' : 'תשלום שכירות קרוב';
     const name = esc(item.branchName || branchName(item.branchId));
-    const detail = isSeries
-      ? `${name} · הסדרה מסתיימת ב־${date(item.seriesEndDate)} - מומלץ להנפיק סדרה חדשה`
-      : `${name} · ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`;
-    return `<article class="alert-card ${isSeries ? 'urgent' : ''}"><div class="alert-marker ${isSeries ? 'warning' : 'blue'}">₪</div><div class="alert-copy"><div class="alert-heading"><strong>${title}</strong><span class="status-pill ${isSeries ? 'warning' : 'neutral'}">${isSeries ? ({ week_before_series_end: 'שבוע מראש', series_end_day: 'היום' }[item.rentTrigger] || '30 יום מראש') : (item.rentTrigger === 'day_before_due' ? 'יום מראש' : 'שבוע מראש')}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-rent="1">${detail}</button></p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
+    const detail = isLease
+      ? `${name} · ההסכם מסתיים ב־${date(item.seriesEndDate)} - מומלץ לבדוק חידוש או סגירה`
+      : isSeries
+        ? `${name} · הסדרה מסתיימת ב־${date(item.seriesEndDate)} - מומלץ להנפיק סדרה חדשה`
+        : `${name} · ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`;
+    return `<article class="alert-card ${isEnding ? 'urgent' : ''}"><div class="alert-marker ${isEnding ? 'warning' : 'blue'}">₪</div><div class="alert-copy"><div class="alert-heading"><strong>${title}</strong><span class="status-pill ${isEnding ? 'warning' : 'neutral'}">${isEnding ? ({ week_before_series_end: 'שבוע מראש', series_end_day: 'היום', week_before_lease_end: 'שבוע מראש', lease_end_day: 'היום' }[item.rentTrigger] || '30 יום מראש') : (item.rentTrigger === 'day_before_due' ? 'יום מראש' : 'שבוע מראש')}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-rent="1">${detail}</button></p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
   }
   const license = item.licenseId || {}; const kind = item.triggerDays === 30 ? '30 יום מראש' : item.triggerDays === 7 ? 'שבוע מראש' : 'היום';
   return `<article class="alert-card ${item.triggerDays === 0 ? 'urgent' : ''}"><div class="alert-marker ${item.triggerDays === 0 ? 'danger' : item.triggerDays === 7 ? 'warning' : 'blue'}">${item.triggerDays === 0 ? '!' : '◷'}</div><div class="alert-copy"><div class="alert-heading"><strong>${esc(typeName(license.licenseTypeId))}</strong><span class="status-pill ${item.triggerDays === 0 ? 'danger' : item.triggerDays === 7 ? 'warning' : 'neutral'}">${kind}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-branch="${item.branchId?._id || item.branchId}">${esc(branchName(item.branchId))}</button> · פקיעה ${date(license.expiryDate)}</p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
@@ -1304,10 +1311,11 @@ const renderRent = async () => {
   const agreementRow = (agreement) => {
     const next = nextPayment(agreement._id);
     const [pillClass, pillText] = next ? rentStatusPill(next.status) : ['neutral', 'אין תשלומים קרובים'];
-    const series = agreement.chequeSeries?.seriesEndDate ? ` · הסדרה מסתיימת ${date(agreement.chequeSeries.seriesEndDate)}` : '';
+    const series = agreement.chequeSeries?.seriesEndDate ? ` · צ'קים מופקדים עד ${date(agreement.chequeSeries.seriesEndDate)}` : '';
+    const lease = agreement.endDate ? ` · סיום ההסכם ${date(agreement.endDate)}` : '';
     return `<article class="license-row">
       <div class="license-icon ${next ? (next.status === 'Handed' ? 'warning' : '') : ''}">${agreement.paymentMethod === 'cheque' ? '✎' : '⇄'}</div>
-      <div class="license-main"><strong>${esc(agreement.branchId?.name || 'סניף')}${agreement.branchId?.kind === 'property' ? ' <span class="muted">(משרד)</span>' : ''}</strong><small>${agreement.frequency ? `${rentFrequencyText(agreement.frequency)} · ${rentMethodText(agreement.paymentMethod)} · ` : ''}${next ? `פרעון הבא ${date(next.dueDate)} · ${money(next.amount)}` : (agreement.monthlyAmount == null && agreement.annualAmount == null && agreement.quarterlyAmount == null ? 'הסכום והמועדים יוזנו בהמשך' : 'אין מועד קרוב')}${series}</small></div>
+      <div class="license-main"><strong>${esc(agreement.branchId?.name || 'סניף')}${agreement.branchId?.kind === 'property' ? ' <span class="muted">(משרד)</span>' : ''}</strong><small>${agreement.frequency ? `${rentFrequencyText(agreement.frequency)} · ${rentMethodText(agreement.paymentMethod)} · ` : ''}${next ? `פרעון הבא ${date(next.dueDate)} · ${money(next.amount)}` : (agreement.monthlyAmount == null && agreement.annualAmount == null && agreement.quarterlyAmount == null ? 'הסכום והמועדים יוזנו בהמשך' : 'אין מועד קרוב')}${lease}${series}</small></div>
       <span class="amount-cell">${rentPeriodAmountCell(agreement)}</span>
       <span class="status-pill ${pillClass}">${pillText}</span>
       ${next && agreement.paymentMethod === 'cheque' && next.status === 'Pending' ? `<button class="text-button" data-rent-handed="${next._id}">סמן כנמסר</button>` : ''}
@@ -1315,7 +1323,7 @@ const renderRent = async () => {
       <button class="text-button" data-rent-docs="${agreement._id}">מסמכים (${agreement.documents?.length || 0})</button>
       <button class="text-button" data-rent-history="${agreement._id}">היסטוריה</button>
       <button class="text-button" data-rent-edit="${agreement._id}">עריכת הסכם</button>
-      ${agreement.paymentMethod === 'cheque' ? `<button class="text-button" data-rent-series="${agreement._id}">סדרת צ'קים</button>` : ''}
+      ${agreement.paymentMethod === 'cheque' ? `<button class="text-button" data-rent-series="${agreement._id}">צ'קים מופקדים מראש</button>` : ''}
       <button class="text-button danger-text" data-rent-close="${agreement._id}">סגירת הסכם</button>
     </article>`;
   };
@@ -1455,8 +1463,9 @@ const rentAgreementForm = () => {
     <div id="quarterlyWrap" hidden><label>סכום רבעוני (₪)<input name="quarterlyAmount" type="number" min="0" step="0.01" placeholder="יוזן בהמשך"><small class="muted">התשלום בפועל רבעוני - תשלום אחד בכל 3 חודשים. לתצוגה בלבד יוצג גם שווה־ערך חודשי (רבעוני ÷ 3)</small></label></div>
     <div id="annualWrap" hidden><label>סכום שנתי (₪)<input name="annualAmount" type="number" min="0" step="0.01" placeholder="יוזן בהמשך"><small class="muted">התשלום בפועל שנתי - תשלום אחד בשנה. לתצוגה בלבד יוצג גם שווה־ערך חודשי (שנתי ÷ 12)</small></label></div>
     <label>תאריך פרעון ראשון<input name="firstDueDate" type="date"><small class="muted">נדרש רק אחרי שמוזן סכום</small></label>
+    <label>תאריך סיום ההסכם (לא חובה)<input name="endDate" type="date"><small class="muted">כשמוזן, לא ייווצרו תשלומים אחריו ותופיע תזכורת לפני סיום ההסכם</small></label>
     <div id="customDatesWrap" hidden><label>מועדי פרעון מותאמים</label><div id="customDates"><input type="date" name="customDate"></div><button type="button" class="secondary small-btn" id="addCustomDate">＋ מועד נוסף</button></div>
-    <fieldset id="seriesWrap"><legend class="check-row"><input type="checkbox" name="hasSeries"> הופקדה סדרת צ'קים מראש</legend><div id="seriesFields" hidden><div class="two-col"><label>מספר צ'קים בסדרה<input name="depositedCount" type="number" min="1"></label><label>תאריך סיום הסדרה<input name="seriesEndDate" type="date"></label></div><p class="muted">סדרה מלאה מכסה שנה: 12 צ'קים בתדירות חודשית, 4 ברבעונית, 1 בשנתית. הפקדת הסדרה לא מסמנת תשלום כנפרע - כל צ'ק מסומן בפועל בנפרד. חודש לפני סיום הסדרה תופיע תזכורת להנפיק סדרה חדשה.</p></div></fieldset>
+    <fieldset id="seriesWrap"><legend class="check-row"><input type="checkbox" name="hasSeries"> הופקדה סדרת צ'קים מראש</legend><div id="seriesFields" hidden><div class="two-col"><label>מספר צ'קים בסדרה<input name="depositedCount" type="number" min="1"></label><label>הצ'קים מכסים תשלומים עד<input name="seriesEndDate" type="date"></label></div><p class="muted">סדרה מלאה מכסה שנה: 12 צ'קים בתדירות חודשית, 4 ברבעונית, 1 בשנתית. תשלומים בתקופת הסדרה נחשבים כנמסרו - נשאר רק לסמן ״נפרע״ כשכל צ'ק יורד בפועל. הסדרה לא קובעת את סיום ההסכם. חודש לפני סיום הסדרה תופיע תזכורת להנפיק סדרה חדשה.</p></div></fieldset>
     <button class="primary">שמירת הסכם</button></form>`);
   const form = m.wrap.querySelector('form');
   // The frequency chooses the single visible amount input: monthly shows the
@@ -1507,6 +1516,7 @@ const rentAgreementForm = () => {
       annualAmount: visibleAmount === 'annualAmount' ? f.get('annualAmount') || undefined : undefined,
       quarterlyAmount: visibleAmount === 'quarterlyAmount' ? f.get('quarterlyAmount') || undefined : undefined,
       frequency: freq, paymentMethod: f.get('paymentMethod'), firstDueDate: f.get('firstDueDate') || undefined,
+      endDate: f.get('endDate') || undefined,
     };
     if (!body.monthlyAmount && !body.annualAmount && !body.quarterlyAmount) { body.frequency = undefined; body.paymentMethod = undefined; }
     if (body.frequency === 'custom') body.customDueDates = f.getAll('customDate').filter(Boolean);
@@ -1528,7 +1538,7 @@ const rentSeriesForm = (agreement) => {
   const countValue = series.depositedCount || yearCount || '';
   const endValue = series.seriesEndDate ? new Date(series.seriesEndDate).toISOString().slice(0, 10) : suggestedEnd;
   const cadenceNote = yearCount ? `סדרה מלאה בתדירות ${rentFrequencyText(agreement.frequency)} מכסה שנה: ${yearCount} צ'קים.` : '';
-  const m = modal(`סדרת צ'קים מופקדת · ${esc(agreement.branchId?.name || 'סניף')}`, `<form id="seriesForm" class="form-grid"><p class="muted">עדכנו כשמפקידים סדרה חדשה. ${cadenceNote} ההפקדה לא מסמנת תשלומים כנפרעו - כל צ'ק מסומן בפועל בנפרד. התזכורת תופיע שוב חודש לפני סיום הסדרה החדשה.</p><div class="two-col"><label>מספר צ'קים בסדרה<input name="depositedCount" type="number" min="1" value="${countValue}"></label><label>תאריך סיום הסדרה<input name="seriesEndDate" type="date" value="${endValue}" required></label></div><button class="primary">שמירת סדרה</button></form>`);
+  const m = modal(`צ'קים מופקדים מראש · ${esc(agreement.branchId?.name || 'סניף')}`, `<form id="seriesForm" class="form-grid"><p class="muted">עדכנו כשמפקידים סדרת צ'קים חדשה. ${cadenceNote} הסדרה אומרת רק שהופקדו צ'קים המכסים תשלומים עד התאריך שנבחר - היא לא קובעת מתי ההסכם מסתיים (לכך יש ״תאריך סיום ההסכם״ בעריכת ההסכם). תשלומים בתקופת הסדרה נחשבים כנמסרו - נשאר רק לסמן ״נפרע״ כשכל צ'ק יורד בפועל. התזכורת להנפקת סדרה חדשה תופיע חודש לפני סיום הסדרה.</p><div class="two-col"><label>מספר צ'קים בסדרה<input name="depositedCount" type="number" min="1" value="${countValue}"></label><label>הצ'קים מכסים תשלומים עד<input name="seriesEndDate" type="date" value="${endValue}" required></label></div><button class="primary">שמירת סדרה</button></form>`);
   m.wrap.querySelector('form').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { await api(`/api/rent/agreements/${agreement._id}`, { method: 'PATCH', body: JSON.stringify({ chequeSeries: { depositedCount: f.get('depositedCount'), seriesEndDate: f.get('seriesEndDate') } }) }); m.close(); toast('סדרת הצ\'קים עודכנה', 'success'); await loadApp(); await renderRent(); } catch (error) { toast(error.message, 'danger'); } };
 };
 
@@ -1543,12 +1553,14 @@ const rentAgreementEditForm = (agreement) => {
   const amountKey = { monthly: 'monthlyAmount', custom: 'monthlyAmount', quarterly: 'quarterlyAmount', annual: 'annualAmount' }[freq];
   const amountLabel = { monthly: 'סכום חודשי (₪)', custom: 'סכום לכל תשלום (₪)', quarterly: 'סכום רבעוני (₪)', annual: 'סכום שנתי (₪)' }[freq];
   const dateVal = agreement.firstDueDate ? new Date(agreement.firstDueDate).toISOString().slice(0, 10) : '';
+  const endVal = agreement.endDate ? new Date(agreement.endDate).toISOString().slice(0, 10) : '';
   const opt = (v, t, cur) => `<option value="${v}"${v === cur ? ' selected' : ''}>${t}</option>`;
   const m = modal(`עריכת הסכם · ${esc(agreement.branchId?.name || 'סניף')}`, `<form id="rentAgreementEditForm" class="form-grid">
     <div class="two-col"><label>תדירות תשלום<select name="frequency"${freq === 'custom' ? ' disabled' : ''}>${freq === 'custom' ? opt('custom', 'מועדים מותאמים', freq) : opt('monthly', 'חודשי', freq) + opt('quarterly', 'רבעוני', freq) + opt('annual', 'שנתי', freq)}</select></label>
     <label>אמצעי תשלום<select name="paymentMethod">${opt('cheque', "צ'ק", agreement.paymentMethod)}${opt('transfer', 'העברה בנקאית', agreement.paymentMethod)}</select></label></div>
     <label><span id="editAmountLabel">${amountLabel}</span><input name="amount" type="number" min="0.01" step="0.01" value="${agreement[amountKey] ?? ''}"></label>
     <label>תאריך פרעון ראשון<input name="firstDueDate" type="date" value="${dateVal}"></label>
+    <label>תאריך סיום ההסכם (לא חובה)<input name="endDate" type="date" value="${endVal}"><small class="muted">כשמוזן, לא ייווצרו תשלומים אחריו ותופיע תזכורת לפני סיום ההסכם. עצמאי מסדרת הצ'קים.</small></label>
     <fieldset id="editScope" hidden><legend>שינוי הסכום חל:</legend>
       <label class="check-row"><input type="radio" name="amountScope" value="all"> <span><strong>למפרע</strong><small class="ai-diff" style="display:block">כל התשלומים הממתינים שלא נערכו ידנית, כולל כאלה שמועדם כבר עבר</small></span></label>
       <label class="check-row"><input type="radio" name="amountScope" value="future"> <span><strong>מכאן ולהבא</strong><small class="ai-diff" style="display:block">רק תשלומים ממתינים שלא נערכו ידנית מהתאריך שנבחר ואילך</small></span></label>
@@ -1569,6 +1581,7 @@ const rentAgreementEditForm = (agreement) => {
     if (nf !== freq) body.frequency = nf;
     if (f.get('paymentMethod') !== agreement.paymentMethod) body.paymentMethod = f.get('paymentMethod');
     if (f.get('firstDueDate') && f.get('firstDueDate') !== dateVal) body.firstDueDate = f.get('firstDueDate');
+    if (f.get('endDate') !== endVal) body.endDate = f.get('endDate') || null;
     const key = { monthly: 'monthlyAmount', custom: 'monthlyAmount', quarterly: 'quarterlyAmount', annual: 'annualAmount' }[nf];
     const amt = f.get('amount');
     if (amt && (nf !== freq || Number(amt) !== Number(agreement[key]))) body[key] = amt;

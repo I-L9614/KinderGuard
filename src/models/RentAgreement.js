@@ -34,6 +34,10 @@ const rentAgreementSchema = new mongoose.Schema({
   firstDueDate: { type: Date, default: null },
   customDueDates: { type: [Date], default: [] },
   paymentMethod: { type: String, enum: ['cheque', 'transfer', null], default: null },
+  // Lease end date (optional): independent of any deposited cheque series.
+  // The schedule never materializes payments past it, and the "agreement
+  // about to end" reminders (30/7/0 days) key off it.
+  endDate: { type: Date, default: null },
   // Present only when a series of cheques was deposited in advance.
   chequeSeries: {
     depositedCount: { type: Number, min: 0 },

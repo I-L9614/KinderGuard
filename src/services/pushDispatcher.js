@@ -3,7 +3,9 @@ import RentReminder from '../models/RentReminder.js';
 import Task from '../models/Task.js';
 import User from '../models/User.js';
 import PushDispatch from '../models/PushDispatch.js';
+import PushHold from '../models/PushHold.js';
 import { pushToUsers } from './pushService.js';
+import { isPushBlocked } from '../utils/shabbat.js';
 import { normalizePrefs, filterByPrefs } from '../../frontend/notificationPrefs.js';
 import { popupWindowOpen, dueTaskAlertItems, alertToastPayload, summaryToastPayload } from '../../frontend/nativeNotify.js';
 
@@ -25,13 +27,21 @@ const TASKS_URL = '/?page=tasks';
 // Immediate one-off push for task events (assignment, completion), with the
 // same once-only guarantee as the scheduled alerts: PushDispatch dedupe first,
 // then send, then mark. Exported for the task controller and AI actions.
-export const pushTaskEvent = async (key, userIds, payload, send) => {
+// On Shabbat or Yom Tov nothing pushes: the event is held (PushHold) and
+// the dispatcher flushes it after the holiday ends. Dedupe still marks
+// immediately, so a retried event never double-sends.
+export const pushTaskEvent = async (key, userIds, payload, send, now = new Date()) => {
   const done = await alreadyDispatched([key]);
   if (done.has(key)) return { pushed: 0 };
   // Only users who chose to receive task notifications are pushed.
   const optedIn = await User.find({ _id: { $in: userIds } }).select('_id notificationPrefs');
   const ids = optedIn.filter((u) => normalizePrefs(u.notificationPrefs).tasks).map((u) => String(u._id));
   if (!ids.length) { await markDispatched([key], 'task'); return { pushed: 0 }; }
+  if (isPushBlocked(now)) {
+    await PushHold.updateOne({ key }, { $setOnInsert: { key, userIds: ids, payload } }, { upsert: true });
+    await markDispatched([key], 'task');
+    return { pushed: 0, held: ids.length };
+  }
   await pushToUsers(ids, payload, send);
   await markDispatched([key], 'task');
   return { pushed: ids.length };
@@ -146,7 +156,19 @@ const dispatchTaskAlerts = async (now, send) => {
 };
 
 export const dispatchDuePushes = async ({ now = new Date(), send } = {}) => {
+  // Nothing pushes on Shabbat or Yom Tov. Scheduled alerts are NOT marked
+  // dispatched while the holiday lasts, so the first run after it ends picks
+  // them up as fresh (several collapse into one summary, never a burst).
+  if (isPushBlocked(now)) return { holidayHold: true, accountPushed: 0, taskPushed: 0, heldFlushed: 0 };
+  // Flush pushes held during the holiday (task events) before the regular sweep.
+  const held = await PushHold.find().sort({ createdAt: 1 });
+  let heldFlushed = 0;
+  for (const hold of held) {
+    await pushToUsers(hold.userIds, hold.payload, send);
+    await PushHold.deleteOne({ _id: hold._id });
+    heldFlushed += hold.userIds.length;
+  }
   const account = await dispatchAccountAlerts(now, send);
   const tasks = await dispatchTaskAlerts(now, send);
-  return { accountPushed: account.pushed, taskPushed: tasks.pushed };
+  return { accountPushed: account.pushed, taskPushed: tasks.pushed, heldFlushed };
 };

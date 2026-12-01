@@ -75,11 +75,13 @@ const scheduledDueDates = (agreement) => {
   if (agreement.status !== 'Active' || !agreement.firstDueDate) return [];
   if (periodAmount(agreement) == null) return [];
   const horizon = addMonths(dayStart(), SCHEDULE_HORIZON_MONTHS);
+  // The lease end date caps the schedule: no payment is ever due past it.
+  const cap = agreement.endDate ? dayStart(agreement.endDate) : null;
   const dates = [];
   if (agreement.frequency === 'custom') {
     for (const d of agreement.customDueDates || []) {
       const date = dayStart(d);
-      if (date <= horizon) dates.push(date);
+      if (date <= horizon && (!cap || date <= cap)) dates.push(date);
     }
     return dates;
   }
@@ -89,7 +91,7 @@ const scheduledDueDates = (agreement) => {
   const anchor = dayStart(agreement.firstDueDate);
   for (let i = 0; ; i += 1) {
     const d = addMonths(anchor, i * step);
-    if (d > horizon) break;
+    if (d > horizon || (cap && d > cap)) break;
     dates.push(d);
   }
   return dates;
@@ -103,6 +105,11 @@ export const scheduleRentPayments = async (agreement) => {
   const amount = periodAmount(agreement);
   const branch = await Branch.findById(agreement.branchId).select('name');
   const authority = await Authority.findById(agreement.authorityId).select('name');
+  // A deposited cheque series means the cheques covering payments up to its
+  // end date were already handed over with the deposit: those payments start
+  // Handed (only their clearing is still tracked), never Pending.
+  const seriesEnd = agreement.paymentMethod === 'cheque' && agreement.chequeSeries?.seriesEndDate
+    ? dayStart(agreement.chequeSeries.seriesEndDate) : null;
   let created = 0;
   for (const dueDate of dates) {
     // A concurrent scheduler (hourly materialization or another request) can
@@ -122,7 +129,7 @@ export const scheduleRentPayments = async (agreement) => {
             dueDate,
             amount,
             method: agreement.paymentMethod,
-            status: 'Pending',
+            status: seriesEnd && dueDate <= seriesEnd ? 'Handed' : 'Pending',
           },
         },
         { upsert: true },
@@ -134,6 +141,58 @@ export const scheduleRentPayments = async (agreement) => {
     if (result.upsertedCount) created += 1;
   }
   return created;
+};
+
+// When a deposited cheque series is recorded or extended, every payment its
+// window covers was handed over with the deposit: flip still-pending,
+// ungrouped payments due on or before the series end to Handed. Cleared,
+// grouped and cancelled rows never move. A payment already returned to
+// Pending by a manual "בטל סימון" (revert_payment audit) stays Pending on
+// later sweeps - that revert is the documented exception to the rule, so
+// flipping it again would silently undo the exception. The monthly
+// "mark handed" step stays for payments past the series end (or with no
+// series at all). Each flip is audited.
+const markSeriesCoveredPaymentsHanded = async (agreement) => {
+  const seriesEnd = agreement.chequeSeries?.seriesEndDate ? dayStart(agreement.chequeSeries.seriesEndDate) : null;
+  if (agreement.paymentMethod !== 'cheque' || !seriesEnd) return 0;
+  const covered = await RentPayment.find({ agreementId: agreement._id, status: 'Pending', groupId: null, dueDate: { $lte: seriesEnd } });
+  let flipped = 0;
+  // Payments a user deliberately returned to Pending after the auto-handover
+  // are exceptions; a recorded revert_payment for the row keeps it Pending.
+  const reverted = new Set((await RentAudit.distinct('paymentId', { action: 'revert_payment', paymentId: { $in: covered.map((p) => p._id) } })).map(String));
+  for (const payment of covered) {
+    if (reverted.has(String(payment._id))) continue;
+    // Conditional update: a handover, grouping or cancellation that landed
+    // after the load makes the write miss instead of overriding it.
+    const updated = await RentPayment.updateOne(
+      { _id: payment._id, status: 'Pending', groupId: null },
+      { $set: { status: 'Handed' } },
+    );
+    if (!updated.modifiedCount) continue;
+    await RentAudit.create({
+      adminId: payment.adminId,
+      action: 'series_covers_payment',
+      paymentId: payment._id,
+      branchName: payment.branchName,
+      authorityName: payment.authorityName,
+      reason: 'התשלום נמסר עם הפקדת סדרת הצ\'קים',
+      before: { status: payment.status, amount: payment.amount, dueDate: payment.dueDate },
+      after: { status: 'Handed' },
+    });
+    flipped += 1;
+  }
+  return flipped;
+};
+
+// Applies the series handover rule to every active agreement with a
+// deposited cheque series: pending payments inside the series window become
+// Handed. Idempotent, so the startup/hourly maintenance calls it and the
+// rule also reaches series recorded before the rule existed.
+export const applySeriesHandoverToAll = async () => {
+  const agreements = await RentAgreement.find({ status: 'Active', paymentMethod: 'cheque', 'chequeSeries.seriesEndDate': { $type: 'date' } });
+  let flipped = 0;
+  for (const agreement of agreements) flipped += await markSeriesCoveredPaymentsHanded(agreement);
+  return flipped;
 };
 
 export const scheduleAllRentPayments = async () => {
@@ -195,6 +254,47 @@ export const generateDueRentReminders = async () => {
       },
       { upsert: true },
     );
+  }
+
+  // Lease end: independent of any cheque series. Same stages (30/7/0 days).
+  // The end date is stored in seriesEndDate so editing the lease end re-arms
+  // the reminder under the new date (and the stale one resolves below).
+  const LEASE_TRIGGERS = ['month_before_lease_end', 'week_before_lease_end', 'lease_end_day'];
+  const leaseEnding = await RentAgreement.find({ status: 'Active', endDate: { $gte: today, $lte: inMonth } });
+  for (const agreement of leaseEnding) {
+    const branch = await Branch.findById(agreement.branchId).select('name');
+    const end = calendarDay(agreement.endDate);
+    const daysLeft = Math.round((end - today) / DAYS);
+    const rentTrigger = daysLeft <= 0 ? 'lease_end_day' : daysLeft <= WEEK_BEFORE_DAYS ? 'week_before_lease_end' : 'month_before_lease_end';
+    await RentReminder.updateOne(
+      { rentAgreementId: agreement._id, rentTrigger, seriesEndDate: end },
+      {
+        $setOnInsert: {
+          adminId: agreement.adminId,
+          branchId: agreement.branchId,
+          branchName: branch?.name || '',
+          rentAgreementId: agreement._id,
+          rentTrigger,
+          seriesEndDate: end,
+          method: agreement.paymentMethod,
+          status: 'Open',
+        },
+      },
+      { upsert: true },
+    );
+  }
+  // Lease reminders whose end date moved or was removed are stale; resolve
+  // them. (Closed agreements are resolved by the shared sweep below.)
+  const activeLeaseEnds = new Map(
+    (await RentAgreement.find({ status: 'Active', endDate: { $ne: null } }).select('_id endDate'))
+      .map((a) => [String(a._id), dayStart(a.endDate).getTime()]),
+  );
+  const openLeaseReminders = await RentReminder.find({ status: { $in: ['Open', 'In_Progress'] }, rentTrigger: { $in: LEASE_TRIGGERS } });
+  const staleLeaseIds = openLeaseReminders
+    .filter((r) => activeLeaseEnds.get(String(r.rentAgreementId)) !== (r.seriesEndDate ? dayStart(r.seriesEndDate).getTime() : null))
+    .map((r) => r._id);
+  if (staleLeaseIds.length) {
+    await RentReminder.updateMany({ _id: { $in: staleLeaseIds } }, { status: 'Resolved', resolvedAt: new Date() });
   }
 
   // Resolve reminders whose subject is gone: payment cleared/cancelled, or
@@ -351,7 +451,13 @@ const validateAgreementInput = async (req, res) => {
       seriesEndDate: dayStart(series.seriesEndDate),
     };
   }
-  return { adminId, branch, authority, monthly, quarterly, annual, frequency: frequency || null, customDueDates, paymentMethod: paymentMethod || null, firstDueDate: validDate(firstDueDate) ? dayStart(firstDueDate) : null, chequeSeries, direction };
+  // The lease end date is optional and independent of any cheque series: it
+  // caps the payment schedule and drives the "agreement about to end"
+  // reminders.
+  const endInput = req.body.endDate;
+  if (endInput !== undefined && endInput !== null && endInput !== '' && !validDate(endInput)) { res.status(400).json({ message: 'יש להזין תאריך סיום הסכם תקין' }); return null; }
+  const endDate = validDate(endInput) ? dayStart(endInput) : null;
+  return { adminId, branch, authority, monthly, quarterly, annual, frequency: frequency || null, customDueDates, paymentMethod: paymentMethod || null, firstDueDate: validDate(firstDueDate) ? dayStart(firstDueDate) : null, chequeSeries, direction, endDate };
 };
 
 export const createAgreement = async (req, res) => {
@@ -372,6 +478,7 @@ export const createAgreement = async (req, res) => {
     customDueDates: input.customDueDates,
     paymentMethod: input.paymentMethod,
     chequeSeries: input.chequeSeries,
+    endDate: input.endDate,
     // A guarded (AI-path) create starts invisible: Pending_Setup + pendingGuard.
     // Every consumer that filters status:'Active' ignores it, and it has no
     // payments while pending, so nothing can act on it as a real agreement
@@ -594,6 +701,16 @@ export const updateAgreement = async (req, res) => {
     if (!validDate(body.firstDueDate)) return res.status(400).json({ message: 'יש להזין תאריך פרעון ראשון תקין' });
     agreement.firstDueDate = dayStart(body.firstDueDate);
   }
+  // The lease end date is optional and can be set, moved or cleared. It is
+  // independent of any cheque series. Changing it is a schedule change: the
+  // reconcile below prunes untouched future payments that fall past the new
+  // end, and extending it materializes the newly covered dates.
+  const endBefore = agreement.endDate ? dayStart(agreement.endDate).getTime() : null;
+  if (body.endDate !== undefined) {
+    if (body.endDate === null || body.endDate === '') agreement.endDate = null;
+    else if (!validDate(body.endDate)) return res.status(400).json({ message: 'יש להזין תאריך סיום הסכם תקין' });
+    else agreement.endDate = dayStart(body.endDate);
+  }
   if (body.annualAmount !== undefined && body.annualAmount !== '') {
     const annual = Number(body.annualAmount);
     if (!(annual >= 0)) return res.status(400).json({ message: 'הסכום השנתי אינו תקין' });
@@ -638,12 +755,16 @@ export const updateAgreement = async (req, res) => {
     }
   }
   const scheduleChanged = agreement.frequency !== frequencyBefore
-    || (agreement.firstDueDate ? agreement.firstDueDate.getTime() : null) !== firstDueBefore;
+    || (agreement.firstDueDate ? agreement.firstDueDate.getTime() : null) !== firstDueBefore
+    || (agreement.endDate ? agreement.endDate.getTime() : null) !== endBefore;
   try { await agreement.save(); } catch (e) { if (isVersionError(e)) return staleAgreement(res); throw e; }
   // Reconcile before materializing so removed dates do not block the new
   // schedule's unique {agreementId, dueDate} rows.
   if (scheduleChanged) await reconcileScheduleChange(agreement);
   await scheduleRentPayments(agreement);
+  // A series recorded or extended on an agreement that already has payments:
+  // the payments its window covers were handed over with the deposit.
+  if (series) await markSeriesCoveredPaymentsHanded(agreement);
   if (amountsChanged || scheduleChanged) await syncPendingPaymentAmounts(agreement, { scope: amountScope || 'all', from: amountFrom });
   await generateDueRentReminders();
   res.json(agreement);

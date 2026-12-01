@@ -37,7 +37,7 @@ const branch = await mk('/api/branches', { name: 'גן שמש' });
 const branch2 = await mk('/api/branches', { name: 'עפולה' });
 const authority = await mk('/api/rent/authorities', { name: 'מועצה אזורית שפיר', type: 'council' });
 
-await mk('/api/rent/agreements', { branchId: branch._id, authorityId: authority._id, monthlyAmount: 5000, frequency: 'monthly', paymentMethod: 'cheque', firstDueDate: '2026-12-01' });
+await mk('/api/rent/agreements', { branchId: branch._id, authorityId: authority._id, monthlyAmount: 5000, frequency: 'monthly', paymentMethod: 'cheque', firstDueDate: '2026-12-01', endDate: '2028-12-30', chequeSeries: { depositedCount: 4, seriesEndDate: '2027-03-01' } });
 await mk('/api/rent/agreements', { branchId: branch._id, authorityId: authority._id, monthlyAmount: 8333.33, quarterlyAmount: 25000, frequency: 'quarterly', paymentMethod: 'cheque', firstDueDate: '2026-12-01' });
 await mk('/api/rent/agreements', { branchId: branch2._id, authorityId: authority._id, annualAmount: 242399.8, frequency: 'annual', paymentMethod: 'transfer', firstDueDate: '2026-12-01' });
 
