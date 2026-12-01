@@ -11,7 +11,9 @@ const ownerOf = (auth) => tokens.get(String(auth || '').replace('Bearer ', ''));
 const onlineListeners = [];
 const realAdd = window.addEventListener.bind(window);
 window.addEventListener = (type, fn, opts) => { if (type === 'online') onlineListeners.push(fn); return realAdd(type, fn, opts); };
-const boot = async () => {
+let failFirst = false; let refreshBodies = [];
+const boot = async (opts = {}) => {
+  failFirst = Boolean(opts.fail401); refreshBodies = [];
   onlineListeners.splice(0).forEach((fn) => window.removeEventListener('online', fn));
   vi.resetModules(); offline = false; holdLogout = null; opaque = false; cookieUser = 'u1'; log = []; gateOn = false; tokens = new Map(); refreshN = 0; validFor = new Map(); validFor.set('u1', 'tok-u1-0'); tokens.set('tok-u1-0', 'u1');
   gate = null;
@@ -21,10 +23,12 @@ const boot = async () => {
     const p = String(url).split('?')[0]; const auth = options.headers?.Authorization;
     if (offline && p !== '/api/auth/refresh') throw new TypeError('Failed to fetch');
     if (p === '/api/auth/refresh') {
+      refreshBodies.push(options.body ? JSON.parse(options.body) : null);
+      if (failFirst) { failFirst = false; return respond(401, { message: 'פג תוקף החיבור' }); }
       const owner = cookieUser; refreshN++; log.push(`refresh-sent:${owner}`);
       if (gateOn) await gate.promise;
       const tok = opaque ? `opaque-${refreshN}` : jwt(owner, refreshN); tokens.set(tok, owner); validFor.set(owner, tok); cookieUser = owner; // Set-Cookie lands with the response
-      log.push(`refresh-landed:${owner}`); return respond(200, { token: tok });
+      log.push(`refresh-landed:${owner}`); return respond(200, { token: tok, ...(refreshBodies.at(-1)?.shell ? { refreshToken: `rt-${refreshN}` } : {}) });
     }
     if (p === '/api/auth/logout') { log.push('logout-sent'); if (holdLogout) await holdLogout.promise; cookieUser = null; return respond(200, {}); }
     if (p === '/api/users/login') { log.push('login-sent'); cookieUser = 'u2'; const tok = jwt('u2', 'login'); tokens.set(tok, 'u2'); validFor.set('u2', tok); return respond(200, { id: 'u2', name: 'ב', token: tok }); }
@@ -35,13 +39,21 @@ const boot = async () => {
     return respond(200, {});
   });
   window.electronAPI = { getUpdateState: async () => ({ status: 'idle' }), checkForUpdates: async () => ({}), downloadUpdate: async () => ({}), installUpdate: async () => ({}), reportUpdateGuard: () => {}, onUpdateStatus: () => {}, onNotificationRefresh: () => {}, onLog: () => {}, notify: vi.fn(async () => true), checkLicensesNow: async () => ({}), onOpenAlert: () => {} };
-  localStorage.clear(); sessionStorage.clear();
+  localStorage.clear(); sessionStorage.clear(); if (opts.stored) localStorage.setItem('kg_shell_refresh', opts.stored);
   await import('../frontend/main.js'); await flush();
 };
 // A token the client holds that the server no longer accepts: the next data call gets a 401 and starts a renewal.
 const expireClientToken = () => { validFor.set('u1', 'tok-u1-server-side'); tokens.set('tok-u1-server-side', 'u1'); };
 const holdRefresh = () => { let release; gate = { promise: new Promise((r) => { release = r; }), release }; gateOn = true; };
 describe('session races', () => {
+  it('desktop app: sends its own copy of the refresh token, keeps the new copy, and a first 401 at start-up gets one retry', async () => {
+    await boot(); await flush();
+    // electronAPI is present in this harness: the refresh body names the desktop shell and the returned copy is stored
+    expect(refreshBodies[0]).toMatchObject({ shell: 'desktop' }); expect(localStorage.getItem('kg_shell_refresh')).toBe('rt-1');
+    localStorage.setItem('kg_shell_refresh', 'rt-saved');
+    await boot({ fail401: true, stored: 'rt-saved' }); await flush(1300);
+    expect(refreshBodies.length).toBe(2); expect(refreshBodies[1].refreshToken).toBe('rt-saved'); expect(document.body.textContent).toContain('אלפא');
+  });
   it('the 10-minute timer and a 401 recovery share one refresh', async () => {
     vi.useFakeTimers({ toFake: ['setInterval'] });
     try {

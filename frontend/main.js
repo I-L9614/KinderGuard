@@ -37,6 +37,8 @@ const staleError = () => { const e = new Error('הסשן הוחלף'); e.stale =
 // without a copy every cold start forces a new login. Browser clients never
 // store it - their token stays inside the httpOnly cookie.
 const SHELL_REFRESH_KEY = 'kg_shell_refresh';
+// The Android app and the desktop app keep their own copy of the refresh token (cookies alone were being lost on close).
+const shellKind = () => (androidShell ? 'android' : (typeof window !== 'undefined' && window.electronAPI ? 'desktop' : null));
 const storedShellRefresh = () => { try { return localStorage.getItem(SHELL_REFRESH_KEY) || ''; } catch { return ''; } };
 const saveShellRefresh = (t) => { try { if (t) localStorage.setItem(SHELL_REFRESH_KEY, t); } catch { /* storage full/blocked */ } };
 const clearShellRefresh = () => { try { localStorage.removeItem(SHELL_REFRESH_KEY); } catch { /* ignore */ } };
@@ -51,11 +53,11 @@ const refreshSession = () => {
   if (authTransition) { const e = staleError(); return Promise.reject(e); }
   if (!renewing) {
     const gen = sessionGen;
-    const shellStored = androidShell ? storedShellRefresh() : '';
-    const refreshOptions = androidShell
-      ? { method: 'POST', body: JSON.stringify({ shell: 'android', ...(shellStored ? { refreshToken: shellStored } : {}) }) }
+    const kind = shellKind(); const shellStored = kind ? storedShellRefresh() : '';
+    const refreshOptions = kind
+      ? { method: 'POST', body: JSON.stringify({ shell: kind, ...(shellStored ? { refreshToken: shellStored } : {}) }) }
       : { method: 'POST' };
-    const p = apiRequest('/api/auth/refresh', refreshOptions, androidShell ? { 'Content-Type': 'application/json' } : {}).then((r) => {
+    const p = apiRequest('/api/auth/refresh', refreshOptions, kind ? { 'Content-Type': 'application/json' } : {}).then((r) => {
       if (gen !== sessionGen) throw staleError();
       if (!r || !r.token) throw new Error('no token');
       if (r.refreshToken) saveShellRefresh(r.refreshToken);
@@ -210,7 +212,7 @@ const renderAuth = () => {
         sessionGen++; state.user = null; state.token = null; // new session: older work is now stale
         if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להיכנס שוב בעוד רגע.', 'danger'); return; }
         renewing = null;
-        result = await api(endpoint, { method: 'POST', body: JSON.stringify({ identifier: form.get('identifier'), password: form.get('password'), ...(androidShell ? { shell: 'android' } : {}) }) });
+        result = await api(endpoint, { method: 'POST', body: JSON.stringify({ identifier: form.get('identifier'), password: form.get('password'), ...(shellKind() ? { shell: shellKind() } : {}) }) });
         if (result.refreshToken) saveShellRefresh(result.refreshToken);
         state.token = result.token; state.expectUserId = String(result.id || '');
       } finally { authTransition = false; }
@@ -332,7 +334,8 @@ const loadApp = async () => {
   if (isLoading) return;
   isLoading = true;
   try {
-    await refreshSession();
+    // A session that fails once at start-up gets one more try before the user is sent to the login screen.
+    try { await refreshSession(); } catch (e) { if (e.status === 401 && !state.user && !e.stale && !e.mismatch && shellKind() && storedShellRefresh()) { await new Promise((r) => setTimeout(r, 800)); await refreshSession(); } else throw e; }
     const me = await api('/api/users/me');
     // After a login the cookie jar must belong to the account that just signed in; a stale refresh from a previous account must not win.
     if (state.expectUserId && String(me._id || me.id) !== state.expectUserId) { endSession(); state.expectUserId = null; renderAuth(); toast('הכניסה לא הושלמה. נסו להיכנס שוב.', 'danger'); return; }
@@ -404,7 +407,7 @@ const renderHeader = () => {
   headerActions.innerHTML = `<nav class="nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks, unseenTaskCompletions())}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${!isAdminUser ? navItem('settings', 'הגדרות', NAV_ICONS.settings) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('misc', 'תשלומים שונים', NAV_ICONS.misc)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="refreshData" title="רענון נתונים" aria-label="רענון נתונים"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
   headerActions.querySelectorAll('[data-page]').forEach((button) => button.onclick = () => { state.page = button.dataset.page; state.branchId = null; render(); });
   document.getElementById('refreshData').onclick = () => refreshDataFromHeader();
-  document.getElementById('logout').onclick = async () => { if (authTransition) return; authTransition = true; try { if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להתנתק שוב בעוד רגע.', 'danger'); return; } sessionGen++; renewing = null; try { await api('/api/auth/logout', androidShell ? { method: 'POST', body: JSON.stringify({ shell: 'android', refreshToken: storedShellRefresh() }) } : { method: 'POST' }); } catch {} endSession(); renderAuth(); } finally { authTransition = false; } };
+  document.getElementById('logout').onclick = async () => { if (authTransition) return; authTransition = true; try { if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להתנתק שוב בעוד רגע.', 'danger'); return; } sessionGen++; renewing = null; try { await api('/api/auth/logout', shellKind() ? { method: 'POST', body: JSON.stringify({ shell: shellKind(), refreshToken: storedShellRefresh() }) } : { method: 'POST' }); } catch {} endSession(); renderAuth(); } finally { authTransition = false; } };
   renderMobileNav();
 };
 // Phone-width bottom navigation (shown by CSS only at <=620px; desktop keeps the top nav).

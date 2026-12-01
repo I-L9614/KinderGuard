@@ -18,6 +18,12 @@ const REFRESH_TOKEN_LIMIT = parseInt(process.env.REFRESH_TOKEN_LIMIT || '50', 10
 // replayed stolen token; see the refresh handler below.
 const REUSE_GRACE_MS = parseInt(process.env.REFRESH_REUSE_GRACE_MS || '30000', 10);
 
+// A refresh token is only replaced once it is this old. Replacing it on every 10-minute renewal made every renewal a chance for a
+// client that was closed or killed before saving the new token to come back with a stale one, several rotations behind.
+const rotateAfterMs = () => { const n = Number.parseInt(process.env.REFRESH_ROTATE_AFTER_MS ?? '', 10); return Number.isFinite(n) && n >= 0 ? n : 24 * 60 * 60 * 1000; };
+const CHAIN_MAX_STEPS = 12;
+const isShell = (req) => ['android', 'desktop'].includes(req.body?.shell);
+
 const createRefreshToken = async (userId, opts = {}) => {
   const token = crypto.randomBytes(48).toString('hex');
   const jti = crypto.randomBytes(12).toString('hex');
@@ -59,17 +65,20 @@ export const refreshToken = async (req, res) => {
   // cookie. Treating that cookie as the presented token misreads the shell's
   // fresh session as a replay and nukes every session of the account, so on
   // shell requests the body token wins. Browser clients only have the cookie.
-  const shellBody = req.body?.shell === 'android' && req.body.refreshToken ? String(req.body.refreshToken) : '';
-  const incoming = shellBody || req.cookies?.refreshToken || req.body.refreshToken;
-  if (!incoming) {
+  const shellBody = isShell(req) && req.body.refreshToken ? String(req.body.refreshToken) : '';
+  const candidates = [shellBody, req.cookies?.refreshToken, req.body?.refreshToken].filter((x) => typeof x === 'string' && x);
+  if (!candidates.length) {
     logger.info('refresh rejected: no token presented (cookie jar empty and no body token)');
     return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
   }
-  // Hash lookup first; the plaintext fallback keeps sessions issued before
-  // the hashing change valid until they age out, so deploys force no re-login.
-  const tokenDoc = await RefreshToken.findOne({ tokenHash: hashToken(incoming) })
-    || await RefreshToken.findOne({ token: incoming });
-  if (!tokenDoc || tokenDoc.expiresAt < new Date()) {
+  // Hash lookup first; the plaintext fallback keeps sessions issued before the hashing change valid until they age out.
+  // The first presented token the server knows wins: a dead local copy no longer hides a good cookie (or the other way round).
+  let incoming = candidates[0]; let tokenDoc = null;
+  for (const c of candidates) {
+    const d = await RefreshToken.findOne({ tokenHash: hashToken(c) }) || await RefreshToken.findOne({ token: c });
+    if (d && d.expiresAt >= new Date()) { incoming = c; tokenDoc = d; break; }
+  }
+  if (!tokenDoc) {
     logger.info('refresh rejected: token unknown to the server or expired');
     return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
   }
@@ -90,25 +99,30 @@ export const refreshToken = async (req, res) => {
     // a replacement (logout, manual revocation, a previous nuke) keep the
     // strict theft response below.
     if (tokenDoc.replacedByToken) {
-      const replacement = await RefreshToken.findOne({ tokenHash: tokenDoc.replacedByToken });
-      if (replacement && !replacement.revoked && replacement.expiresAt > new Date()) {
-        const user = await User.findById(tokenDoc.user);
-        if (user) {
-          logger.info(`refresh: forward-rotation for user ${tokenDoc.user} (missed rotation response or context race)`);
-          replacement.revoked = true;
-          const newRefresh = await createRefreshToken(user._id, { ip: req.ip, userAgent: req.get('User-Agent') });
-          replacement.replacedByToken = newRefresh.tokenHash;
-          await replacement.save();
-          res.cookie('refreshToken', newRefresh.token, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'lax',
-            maxAge: REFRESH_TOKEN_TTL_MS,
-          });
-          const out = { token: generateAccessToken(user) };
-          if (req.body?.shell === 'android') out.refreshToken = newRefresh.token;
-          return res.json(out);
-        }
+      // Follow the replacement chain to the live head: a client that missed several rotations still holds a legitimate token.
+      let head = null; let nextHash = tokenDoc.replacedByToken; let steps = 0;
+      while (nextHash && steps < CHAIN_MAX_STEPS) {
+        const n = await RefreshToken.findOne({ tokenHash: nextHash }); steps += 1;
+        if (!n || n.expiresAt <= new Date()) break;
+        if (!n.revoked) { head = n; break; }
+        nextHash = n.replacedByToken;
+      }
+      const user = head ? await User.findById(tokenDoc.user) : null;
+      if (head && user) {
+        logger.info(`refresh: forward-rotation for user ${tokenDoc.user} after ${steps} step(s) (missed rotation response or context race)`);
+        head.revoked = true;
+        const newRefresh = await createRefreshToken(user._id, { ip: req.ip, userAgent: req.get('User-Agent') });
+        head.replacedByToken = newRefresh.tokenHash;
+        await head.save();
+        res.cookie('refreshToken', newRefresh.token, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          sameSite: 'lax',
+          maxAge: REFRESH_TOKEN_TTL_MS,
+        });
+        const out = { token: generateAccessToken(user) };
+        if (isShell(req)) out.refreshToken = newRefresh.token;
+        return res.json(out);
       }
     }
     if (tokenDoc.revokedReason === 'eviction') {
@@ -133,6 +147,12 @@ export const refreshToken = async (req, res) => {
     return res.status(401).json({ message: 'המשתמש אינו קיים עוד. התחברו מחדש.' });
   }
 
+  // Young token: keep it. The caller gets a fresh access token and the same refresh token stays valid.
+  if (Date.now() - new Date(tokenDoc.createdAt || 0).getTime() < rotateAfterMs()) {
+    const out = { token: generateAccessToken(user) };
+    if (isShell(req)) out.refreshToken = incoming;
+    return res.json(out);
+  }
   // rotate: revoke current, issue a new refresh token
   // revoke current and record replacement
   tokenDoc.revoked = true;
@@ -154,7 +174,7 @@ export const refreshToken = async (req, res) => {
   // it keeps its own copy so a wiped cookie jar does not force a re-login.
   // Browser clients never get the token in a body - theirs stays httpOnly-only.
   const out = { token: accessToken };
-  if (req.body?.shell === 'android') out.refreshToken = newRefresh.token;
+  if (isShell(req)) out.refreshToken = newRefresh.token;
   return res.json(out);
 };
 
@@ -188,7 +208,7 @@ export const logout = async (req, res) => {
   // Same precedence as the refresh handler: the Android shell's body copy
   // names the real session; its cookie jar can hold a stale token, and
   // revoking that one would leave the actual session alive after "logout".
-  const shellBody = req.body?.shell === 'android' && req.body.refreshToken ? String(req.body.refreshToken) : '';
+  const shellBody = isShell(req) && req.body.refreshToken ? String(req.body.refreshToken) : '';
   const incoming = shellBody || req.cookies?.refreshToken || req.body.refreshToken;
   if (!incoming) {
     return res.status(204).send();
