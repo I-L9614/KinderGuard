@@ -55,6 +55,14 @@ describe('POST /api/ai/files/classify', () => {
     expect((await cls(t, csv('a,b,c'), 'z.csv', 'text/csv').expect(200)).body.kind).toBeNull();
     expect(ask).not.toHaveBeenCalled();
   });
+  it('a message typed with the upload is passed as a hint only (document wins, conflict means no auto-route)', async () => {
+    const { t } = await mk({ aiEnabled: true }); ask.mockClear();
+    const r = await request(app).post('/api/ai/files/classify').set('Authorization', `Bearer ${t}`).field('hint', 'זה הסכם שכירות').attach('file', PDF, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
+    expect(JSON.stringify(ask.mock.calls[0][0].content)).toContain('זה הסכם שכירות'); expect(ask.mock.calls[0][0].system).toMatch(/הערת משתמש/);
+    expect(r.body.kind).toBe('single');
+    ask.mockResolvedValueOnce({ text: '{"kind":"single","confidence":"low","reason":"ההערה סותרת את המסמך"}', costUsd: 0 });
+    expect((await request(app).post('/api/ai/files/classify').set('Authorization', `Bearer ${t}`).field('hint', 'x').attach('file', PDF, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200)).body.kind).toBeNull();
+  });
   it('refuses users without AI access and empty uploads', async () => {
     const n = await mk({ aiEnabled: false }); await cls(n.t, PDF, 'a.pdf', 'application/pdf').expect(403);
   });

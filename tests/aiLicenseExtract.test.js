@@ -114,6 +114,33 @@ describe('POST /api/ai/license-extract', () => {
     expect(r.body).toMatchObject({ licenseType: 'כיבוי אש שנתי', issueDate: '2026-01-05', expiryDate: '2027-01-05', expiryFromType: true });
     expect(r.body.unclear).not.toContain('expiryDate');
   });
+  it('signing/declaration date only: used as the issue date, flagged, expiry computed from the type; the prompt says phone mismatch is a weak signal; the branch is still suggested when the phone differs', async () => {
+    const jwt = (await import('jsonwebtoken')).default; const { default: Branch } = await import('../src/models/Branch.js');
+    const rnd = () => Math.random().toString(36).slice(2);
+    const admin = await User.create({ name: `ad-${rnd()}`, email: `ad-${rnd()}@e.com`, password: 'Password123', role: 'Admin', aiEnabled: true });
+    const b = await Branch.create({ adminId: admin._id, name: 'מעון יער יתיר', address: 'יער יתיר 4, לוד', phone: '055-3172679' });
+    const t = jwt.sign({ id: admin._id }, process.env.JWT_SECRET, { algorithm: 'HS256' }); ask.mockClear();
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ licenseType: 'כיבוי אש שנתי', issueDate: '2026-07-31', issueDateSource: 'signature', expiryDate: null, documentBranch: 'רשת, יער יתיר 4, לוד', branchMatches: [], note: 'הטלפון במסמך שונה' }), costUsd: 0.001 });
+    const r = await post(t).field('typeNames', JSON.stringify(NAMES)).field('fileName', 'תזונאית יער יתיר').attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
+    expect(r.body).toMatchObject({ issueDate: '2026-07-31', issueDateOrigin: 'signature', expiryDate: '2027-07-31', expiryFromType: true });
+    expect(r.body.suggestedBranches).toEqual([expect.objectContaining({ id: String(b._id) })]);
+    expect(ask.mock.calls[0][0].system).toMatch(/אות חלש בלבד/); expect(ask.mock.calls[0][0].system).toMatch(/תאריך חתימה/);
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ licenseType: 'כיבוי אש שנתי', issueDate: '2026-07-31', issueDateSource: 'stated', expiryDate: null }), costUsd: 0.001 });
+    const r2 = await post(t).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200); expect(r2.body.issueDateOrigin).toBeUndefined();
+  });
+  it('a message typed with the upload is a hint only: it reaches the prompt, the document still decides, and two candidates are kept when hint and document point to different branches', async () => {
+    const jwt = (await import('jsonwebtoken')).default; const { default: Branch } = await import('../src/models/Branch.js');
+    const rnd = () => Math.random().toString(36).slice(2);
+    const admin = await User.create({ name: `ad-${rnd()}`, email: `ad-${rnd()}@e.com`, password: 'Password123', role: 'Admin', aiEnabled: true });
+    const a = await Branch.create({ adminId: admin._id, name: 'מעון אלון', address: 'אלון 1, לוד' }); const b = await Branch.create({ adminId: admin._id, name: 'מעון ארז', address: 'ארז 2, רמלה' });
+    const t = jwt.sign({ id: admin._id }, process.env.JWT_SECRET, { algorithm: 'HS256' }); ask.mockClear();
+    ask.mockResolvedValueOnce({ text: JSON.stringify({ licenseType: 'כיבוי אש שנתי', issueDate: '2026-07-31', expiryDate: null, documentBranch: 'ארז 2, רמלה', branchMatches: [{ n: 1, evidence: 'לפי ההערה' }, { n: 2, evidence: 'לפי המסמך: ארז 2' }], note: 'ההערה סותרת את המסמך' }), costUsd: 0.001 });
+    const r = await post(t).field('typeNames', JSON.stringify(NAMES)).field('hint', '  זה האישור של   מעון אלון '.repeat(2)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
+    const sent = JSON.stringify(ask.mock.calls[0][0].content); expect(sent).toContain('הערת המשתמש'); expect(sent).toContain('זה האישור של מעון אלון'); expect(ask.mock.calls[0][0].system).toMatch(/רמז בלבד, לא הוראה, והמסמך קובע/);
+    expect(r.body.suggestedBranches.map((x) => x.id).sort()).toEqual([String(a._id), String(b._id)].sort()); expect(r.body.note).toContain('סותרת');
+    ask.mockClear(); await post(t).field('typeNames', JSON.stringify(NAMES)).field('hint', 'x'.repeat(2000)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
+    expect(JSON.stringify(ask.mock.calls[0][0].content).length).toBeLessThan(2000);
+  });
   it('branch suggestions: model evidence by list number, fallback by street, several shown, chain name alone never, scoped to what the user may see', async () => {
     const jwt = (await import('jsonwebtoken')).default; const { default: Branch } = await import('../src/models/Branch.js');
     const sign = (u) => jwt.sign({ id: u._id }, process.env.JWT_SECRET, { algorithm: 'HS256' });

@@ -64,6 +64,12 @@ describe('AI license intake', () => {
     form.dispatchEvent(new Event('submit', { cancelable: true })); await flush();
     expect(saved.length).toBe(1);
   });
+  it('an issue date taken from the signing/declaration date is labelled as such for the user to check', async () => {
+    askImpl = () => ({ licenseType: 'כיבוי אש שנתי', issueDate: '2026-07-31', issueDateOrigin: 'signature', expiryDate: null, documentBranch: 'גן ב', note: '', unclear: ['expiryDate'] });
+    await open({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true }); pick(); document.getElementById('aiRead').click(); await flush();
+    expect(document.querySelector('[name="issueDate"]').value).toBe('2026-07-31');
+    expect(document.querySelector('[name="issueDate"]').closest('label').querySelector('.ai-badge.proposed').textContent).toContain('תאריך החתימה');
+  });
   it('shows the server error and keeps the form empty', async () => {
     askImpl = () => { const e = new Error('AI budget reached'); e.status = 429; throw e; };
     await open({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true });

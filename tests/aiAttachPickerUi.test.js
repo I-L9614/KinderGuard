@@ -2,7 +2,7 @@
 // Attachment picker outside the branches/agreements tabs: routing only, no upload and no model call.
 import { describe, it, expect, vi } from 'vitest';
 
-let reportReply; let me; let askImpl; let saved = []; let calls = []; let tasks = []; let netFail = false; let classifyReply = { kind: null, reason: '' }; let failNext = false; let nextError = '';
+let reportReply; let me; let askImpl; let saved = []; let calls = []; let tasks = []; let netFail = false; let hintsSeen = []; let classifyReply = { kind: null, reason: '' }; let failNext = false; let nextError = '';
 const stub = (url, options) => {
   const p = String(url).split('?')[0];
   if (p === '/api/auth/refresh') return { token: `h.${btoa(JSON.stringify({ id: me?._id })).replace(/=+$/, '')}.s` };
@@ -16,7 +16,9 @@ const stub = (url, options) => {
   if (p === '/api/ai/licenses/file-propose') return { summary: 'נמצא 1', actions: [{ type: 'create_license', domain: 'license', sensitive: true, proposalId: 'pl1', branchName: 'גן שקד', typeName: 'אישור בטיחות', issueDate: '2026-01-01', expiryDate: '2027-01-01' }], rejected: ['שורה 3: x'] };
   if (p === '/api/ai/files/preflight') { calls.push(['PREFLIGHT', p, options.body.get('consentExternal'), options.body.get('mode')]); return { advisory: true, summary: 'שלוש שורות', flags: [{ row: 3, issue: 'טלפון חשוד' }], questions: [{ rows: [2, 4], question: 'האם גן ורד בשורות 2 ו-4 הוא אותו מעון?', compare: { rows: [2, 4], cols: [{ col: 0, header: 'שם', a: 'גן ורד', b: 'גן ורד', conflict: false }, { col: 1, header: 'טלפון', a: '03-1', b: '03-2', conflict: true }, { col: 2, header: 'כתובת', a: '', b: 'הרצל 1', conflict: false }] } }], fileSha256: 'abc', rowsSent: 4, totalRows: 4, minimisation: ['עמודות רגישות (סיסמה) לא נשלחו'], note: 'המלצה בלבד.' }; }
   if (p === '/api/ai/team/file-propose') { calls.push(['TEAMFILE', p, options.body.get('skipRows'), options.body.get('rowMerges'), options.body.get('preflightSha'), options.body.get('rowLinks')]); return { summary: 'נמצאו 0 משתמשים', actions: [], rejected: [], fileReview: options.body.get('rowMerges') ? { merged: [{ keep: 2, drop: 4, cols: [{ header: 'טלפון', value: '03-2', source: 'chosen', row: 4 }] }], omitted: [3], links: [] } : null }; }
-  if (p === '/api/ai/files/classify') return classifyReply;
+  if (p === '/api/ai/files/classify') { hintsSeen.push(options.body.get('hint')); return classifyReply; }
+  if (p === '/api/ai/license-extract') hintsSeen.push('extract:' + options.body.get('hint'));
+  if (p === '/api/ai/license-extract') return { licenseType: 'כיבוי אש שנתי', issueDate: '2026-07-31', issueDateOrigin: 'inspection', expiryDate: '2027-07-31', expiryFromType: true, documentBranch: 'גן א', note: '', unclear: [], proposalId: 'px', suggestedBranches: [] };
   if (p === '/api/ai/tasks/file-propose' && netFail) { netFail = false; throw new Error('net'); }
   if (p === '/api/ai/tasks/file-propose') return { summary: 'נמצאו 0 משימות', actions: [], rejected: [] };
   if (p === '/api/ai/tasks/propose') return askImpl(options);
@@ -32,6 +34,7 @@ const stub = (url, options) => {
   if (p === '/api/tasks') return tasks;
   throw new Error('unstubbed endpoint: ' + p);
 };
+global.DataTransfer = class { constructor() { const a = []; this.items = { add: (f) => a.push(f) }; this.files = a; } };
 const flush = () => new Promise((r) => setTimeout(r, 50));
 const boot = async (user) => {
   me = user; vi.resetModules();
@@ -115,8 +118,9 @@ describe('AI attachment picker outside the file tabs', () => {
     const urls = () => global.fetch.mock.calls.map((c) => String(c[0]));
     classifyReply = { kind: 'tasks', reason: 'כותרות העמודות: כותרת, תאריך יעד' }; await go('chat', ''); const b = urls().length; await pick('x.pdf'); await flush(); await flush();
     expect(urls().slice(b)).toEqual(['/api/ai/files/classify', '/api/ai/tasks/file-propose']); expect(document.getElementById('aiRouteCard')).toBeNull(); expect(document.getElementById('aiLog').textContent).toContain('זיהיתי: משימות');
-    classifyReply = { kind: 'single', reason: 'הצהרת תזונאית' }; await go('chat', ''); const b2 = urls().length; await pick('c.pdf'); await flush(); await flush();
-    expect(document.getElementById('licenseForm')).not.toBeNull(); expect(urls().slice(b2).filter((u) => u.includes('license-extract') || u.includes('file-propose'))).toEqual([]);
+    classifyReply = { kind: 'single', reason: 'הצהרת תזונאית' }; await go('chat', ''); hintsSeen = []; document.getElementById('aiForm').elements.prompt.value = 'זה אישור התזונאית של יער יתיר'; const b2 = urls().length; await pick('c.pdf'); await flush(); await flush();
+    expect(hintsSeen).toEqual(['זה אישור התזונאית של יער יתיר', 'extract:זה אישור התזונאית של יער יתיר']); expect(document.getElementById('licenseForm')).not.toBeNull(); expect(urls().slice(b2).filter((u) => u.includes('license-extract') || u.includes('file-propose'))).toEqual(['/api/ai/license-extract']);
+    expect(document.querySelector('[name="issueDate"]').value).toBe('2026-07-31'); expect(document.querySelector('[name="issueDate"]').closest('label').querySelector('.ai-badge').textContent).toContain('הבדיקה'); expect(document.getElementById('aiConfirmRow').hidden).toBe(false);
     classifyReply = { kind: null, reason: 'חצי ביטחון' }; await go('chat', ''); await pick('d.pdf'); await flush();
     expect(document.getElementById('aiRouteCard').textContent).toContain('לא הייתי בטוח'); expect(document.querySelectorAll('[data-route]').length).toBeGreaterThan(3);
     classifyReply = { kind: null, reason: '' };

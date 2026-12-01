@@ -466,7 +466,7 @@ const AGR_FIELD = { monthlyAmount: 'סכום חודשי (גם בתדירות ר�
 const AGR_VAL = { monthly: 'חודשי', quarterly: 'רבעוני', annual: 'שנתי', custom: 'מותאם', cheque: 'צ׳ק', transfer: 'העברה', incoming: 'הרשות משלמת לכם', outgoing: 'אתם משלמים לגוף התשלום' };
 const csTxt = (v) => (v && typeof v === 'object' ? `הופקדו ${v.depositedCount} צ׳קים · התחלה: ${v.seriesStartDate || 'לא הוגדר'} · סיום: ${v.seriesEndDate}` : v);
 const AR = (v) => (v && typeof v === 'object' ? csTxt(v) : v === null || v === undefined || v === '' ? 'לא הוגדר' : (AGR_VAL[v] || v));
-const CSV_HEAD = { supplier: 'ספק', for: 'עבור מה', month: 'חודש', state: 'מצב', method: 'אמצעי', status: 'סטטוס', branch: 'סניף', payments: 'תשלומים', type: 'סוג אישור', issued: 'הנפקה', expiryDate: 'תוקף', file: 'קובץ', authority: 'גוף תשלום', dueDate: 'מועד', amount: 'סכום', summary: 'סיכום', when: 'מתי', user: 'משתמש', action: 'פעולה', target: 'יעד', outcome: 'תוצאה', month: 'חודש', missing: 'חסרים' };
+const CSV_HEAD = { section: 'חלק בדוח', supplier: 'ספק', for: 'עבור מה', month: 'חודש', state: 'מצב', method: 'אמצעי', status: 'סטטוס', branch: 'סניף', payments: 'תשלומים', type: 'סוג אישור', issued: 'הנפקה', expiryDate: 'תוקף', file: 'קובץ', authority: 'גוף תשלום', dueDate: 'מועד', amount: 'סכום', summary: 'סיכום', when: 'מתי', user: 'משתמש', action: 'פעולה', target: 'יעד', outcome: 'תוצאה', month: 'חודש', missing: 'חסרים' };
 // Exports exactly the rows the report returned (nothing more is fetched). Cells that start like a formula are neutralized.
 const csvCell = (v) => { let t = v === null || v === undefined ? '' : String(v); if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
 // Full-page printable view of an assistant report: the combined total, the per-branch breakdown and the full
@@ -514,17 +514,18 @@ const AI_KIND_LABEL = { single: 'אישור בודד', licenses: 'טבלת אי�
 // One assistant for every file: the server classifies the file once (header row for tables, one read for PDF/image). A confident answer
 // goes straight to that topic's existing flow; otherwise the topic card is shown. Nothing is saved here; every change still needs its card and password.
 const aiTriage = async (file0) => {
-  const mine = { file: file0, owner: aiPreOwner(), classifying: true }; aiRouteFile = mine; renderAi();
+  const hint = String(document.getElementById('aiForm')?.elements?.prompt?.value || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  const mine = { file: file0, owner: aiPreOwner(), classifying: true, hint }; aiRouteFile = mine; renderAi();
   const f = await memFile(file0);
   if (aiRouteFile !== mine) return;
   if (!f) { aiRouteFile = null; aiChat.push({ role: 'error', text: 'לא ניתן לקרוא את הקובץ מהמכשיר. בחרו אותו שוב.' }); return renderAi(); }
   mine.file = f;
   let r = null;
-  try { const fd = new FormData(); fd.append('file', f); fd.append('fileName', f.name); r = await api('/api/ai/files/classify', { method: 'POST', body: fd }); } catch (error) { r = null; mine.note = error.status === 0 ? UPLOAD_NET_MSG : ''; }
+  try { const fd = new FormData(); fd.append('file', f); fd.append('fileName', f.name); if (hint) fd.append('hint', hint); r = await api('/api/ai/files/classify', { method: 'POST', body: fd }); } catch (error) { r = null; mine.note = error.status === 0 ? UPLOAD_NET_MSG : ''; }
   if (aiRouteFile !== mine) return;
   if (r && r.kind && AI_KIND_LABEL[r.kind]) {
-    aiRouteFile = null; aiChat.push({ role: 'assistant', text: `זיהיתי: ${AI_KIND_LABEL[r.kind]}${r.reason ? ` (${r.reason})` : ''}. ממשיך לפי הנושא הזה; אפשר לשנות בלשונית המתאימה.` });
-    if (r.kind === 'single') { renderAi(); return licenseForm(null, state.types, f); }
+    aiRouteFile = null; aiChat.push({ role: 'assistant', text: `זיהיתי: ${AI_KIND_LABEL[r.kind]}${r.reason ? ` (${r.reason})` : ''}. ממשיך לפי הנושא הזה, והפרטים נקראים ומוצעים לבדיקה.` });
+    if (r.kind === 'single') { renderAi(); return licenseForm(null, state.types, f, true, hint); }
     aiRouteRun = { file: f, mode: r.kind }; aiMode = r.kind; return renderAi();
   }
   mine.classifying = false; if (!mine.note) mine.note = r && r.reason ? `לא הייתי בטוח מספיק (${r.reason}).` : 'לא זיהיתי את סוג המסמך בוודאות.'; renderAi();
@@ -608,7 +609,7 @@ const renderAi = (pending = false) => {
       else {
       card.innerHTML = `<strong>לאיזה נושא הקובץ <bdi dir="ltr">${esc(rf.name)}</bdi>?</strong><div class="muted">${aiRouteFile.note ? esc(aiRouteFile.note) : 'לא זיהיתי את סוג המסמך.'} בחרו את הנושא, ואחריו יופיעו הבדיקות והאישורים של אותו נושא.</div><div class="ai-choice">${opts.map(([k, label]) => `<button type="button" class="secondary" data-route="${k}">${esc(label)}</button>`).join(' ')} <button type="button" class="secondary" data-route="cancel">ביטול</button></div>`;
       ap.appendChild(card);
-      card.querySelectorAll('[data-route]').forEach((bt) => { bt.onclick = () => { const k = bt.dataset.route; const f2 = aiRouteFile.file; aiRouteFile = null; if (k === 'cancel') return renderAi(); if (k === 'single') { renderAi(); return licenseForm(null, state.types, f2); } aiRouteRun = { file: f2, mode: k }; aiMode = k; renderAi(); }; });
+      card.querySelectorAll('[data-route]').forEach((bt) => { bt.onclick = () => { const k = bt.dataset.route; const f2 = aiRouteFile.file; const h2 = aiRouteFile.hint || ''; aiRouteFile = null; if (k === 'cancel') return renderAi(); if (k === 'single') { renderAi(); return licenseForm(null, state.types, f2, false, h2); } aiRouteRun = { file: f2, mode: k }; aiMode = k; renderAi(); }; });
       }
     }
     if (aiPre && aiPre.mode === aiMode) aiPreCard(ap, aiPre.endpoint);
@@ -917,7 +918,7 @@ const licenseTypeForm = (branch = null) => {
   const m = modal('סוג אישור חדש', `<form id="typeForm" class="form-grid"><p class="muted">הסוג יוצג ברשימת האישורים של הסניפים שבחרתם.</p><label>שם סוג האישור<input name="name" required maxlength="100" placeholder="לדוגמה: אישור כיבוי אש"></label><label>הערה (לא חובה)<input name="description" maxlength="300"></label>${scope}<button class="primary">שמירת סוג אישור</button></form>`);
   m.wrap.querySelector('form').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.currentTarget); const value = f.get('scope'); try { await api('/api/license-types', { method: 'POST', body: JSON.stringify({ name: f.get('name'), description: f.get('description'), branchId: value === 'all' ? null : (value === 'branch' ? branch._id : value) }) }); m.close(); toast('סוג האישור נוסף', 'success'); await loadApp(); if (state.branchId) await renderBranch(); } catch (error) { toast(error.message, 'danger'); } };
 };
-const licenseForm = (selectedBranch = null, availableTypes = state.types, prefillFile = null) => {
+const licenseForm = (selectedBranch = null, availableTypes = state.types, prefillFile = null, autoRead = false, hintText = '') => {
   const branchOptions = selectedBranch ? `<option value="${selectedBranch._id}">${esc(selectedBranch.name)}</option>` : state.branches.map((b) => `<option value="${b._id}">${esc(b.name)}</option>`).join('');
   const initialTypes = selectedBranch ? availableTypes : availableTypes.filter((t) => !t.branchId);
   const m = modal('העלאת אישור שהתקבל', `<form id="licenseForm" class="form-grid"><label>סניף<select name="branchId" required>${branchOptions}</select></label><label>סוג אישור<select name="licenseTypeId" required>${initialTypes.map((t) => `<option value="${t._id}">${esc(t.name)}</option>`).join('')}</select></label><div class="two-col"><label>תאריך תחילת תוקף<input name="issueDate" type="date" required></label><label>תאריך פקיעה<input name="expiryDate" type="date" required></label></div><p class="inline-hint">תאריך הפקיעה ממולא אוטומטית לפי תקופת האישור שבשם הסוג - אפשר לשנות אותו ידנית לפי המסמך.</p><label class="file-field">מסמך (PDF או תמונה)<input name="file" type="file" accept=".pdf,image/*"><small>עד 15MB. בהעלאת חידוש, האישור הקודם יישמר בהיסטוריה.</small></label>${state.user.aiEnabled ? '<div class="ai-intake" id="aiIntake"><button type="button" class="secondary" id="aiRead" disabled>קרא את המסמך עם AI</button><small id="aiReadHint">בחרו מסמך (PDF או תמונה עד 5MB). הפרטים יוצעו לבדיקה בלבד.</small></div><label class="check-row" id="aiConfirmRow" hidden><input type="checkbox" id="aiConfirm"> בדקתי את הפרטים מול המסמך</label>' : ''}<label class="check-field"><input type="checkbox" name="deleteOldFile" value="true"> מחק גם את המסמך של האישור המוחלף, אם קיים (ללא סימון הוא נשמר בהיסטוריה)</label><button class="primary" ${initialTypes.length ? '' : 'disabled'}>שמירת אישור</button>${initialTypes.length ? '' : '<p class="inline-hint">קודם הגדירו סוג אישור לסניף הזה.</p>'}</form>`);
@@ -955,11 +956,11 @@ const licenseForm = (selectedBranch = null, availableTypes = state.types, prefil
     const fileInput = m.wrap.querySelector('[name="file"]'); const hint = m.wrap.querySelector('#aiReadHint'); const confirmRow = m.wrap.querySelector('#aiConfirmRow'); const confirmBox = m.wrap.querySelector('#aiConfirm');
     const badge = (input, text, kind) => { input.closest('label')?.querySelector('.ai-badge')?.remove(); const b = document.createElement('small'); b.className = `ai-badge ${kind}`; b.textContent = text; input.closest('label')?.appendChild(b); };
     fileInput.addEventListener('change', () => { aiBtn.disabled = !fileInput.files[0]; });
-    if (prefillFile) { try { const dt = new DataTransfer(); dt.items.add(prefillFile); fileInput.files = dt.files; aiBtn.disabled = false; hint.textContent = 'הקובץ צורף לטופס. לחצו על "קרא את המסמך עם AI" כדי שיקרא אותו. בלי AI אפשר למלא ידנית והקובץ יישמר עם האישור.'; } catch (error) { /* manual attach */ } }
+    if (prefillFile) { try { const dt = new DataTransfer(); dt.items.add(prefillFile); try { fileInput.files = dt.files; } catch (assignError) { Object.defineProperty(fileInput, 'files', { value: dt.files, configurable: true }); } aiBtn.disabled = false; hint.textContent = autoRead ? 'קורא את המסמך…' : 'הקובץ צורף לטופס. לחצו על "קרא את המסמך עם AI" כדי שיקרא אותו. בלי AI אפשר למלא ידנית והקובץ יישמר עם האישור.'; if (autoRead) setTimeout(() => { if (document.body.contains(aiBtn) && !aiBtn.disabled) aiBtn.click(); }, 0); } catch (error) { /* manual attach */ } }
     aiBtn.onclick = async () => {
       let file = fileInput.files[0]; if (!file) return; file = await memFile(file); if (!file) return toast('לא ניתן לקרוא את הקובץ מהמכשיר. בחרו אותו שוב.', 'danger');
       const names = [...new Set([...typeSelect.options].map((o) => o.textContent).concat((state.types || []).map((t) => t.name)))].slice(0, 40);
-      const fd = new FormData(); fd.append('file', file); fd.append('typeNames', JSON.stringify(names)); fd.append('fileName', file.name);
+      const fd = new FormData(); fd.append('file', file); fd.append('typeNames', JSON.stringify(names)); fd.append('fileName', file.name); if (hintText) fd.append('hint', hintText);
       aiBtn.disabled = true; aiBtn.textContent = 'קורא את המסמך…';
       try {
         const r = await api('/api/ai/license-extract', { method: 'POST', body: fd }); aiProposalId = r.proposalId || '';
@@ -990,6 +991,7 @@ const licenseForm = (selectedBranch = null, availableTypes = state.types, prefil
             // A type-computed expiry is derived, not read from the document: label it as such and keep
             // expiryTouched false so changing the type or issue date recalculates it like the manual form.
             if (key === 'expiryDate' && r.expiryFromType) badge(input, 'חושב מההנפקה לפי שם סוג האישור · לבדיקה', 'proposed');
+            else if (key === 'issueDate' && r.issueDateOrigin) badge(input, `נלקח מתאריך ${r.issueDateOrigin === 'inspection' ? 'הבדיקה' : 'החתימה'} במסמך (אין תאריך הנפקה) · לבדיקה`, 'proposed');
             else { if (key === 'expiryDate') expiryTouched = true; badge(input, 'הוצע על ידי AI · לבדיקה', 'proposed'); }
           }
           else badge(input, 'לא ברור במסמך · למילוי ידני', 'unclear');

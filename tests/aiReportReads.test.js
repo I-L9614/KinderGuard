@@ -207,6 +207,22 @@ describe('POST /api/ai/reports/ask', () => {
     expect((await ask1('licenses_all', m.t)).rows.map((r) => r.branch)).toEqual(['ב2']); expect((await ask1('licenses_all', m.t)).rows.some((r) => r.fileLicenseId)).toBe(false); expect((await ask1('licenses_history', m.t)).count).toBe(0);
   });
 
+  it('several license views in one request: each part is validated and scoped like a single report, combined into one read-only answer', async () => {
+    const L = (await import('../src/models/License.js')).default; const LT = (await import('../src/models/LicenseType.js')).default; const B = (await import('../src/models/Branch.js')).default;
+    const { u, t } = await mk({ aiEnabled: true }); const o = await mk({ aiEnabled: true });
+    const b1 = await B.create({ adminId: u._id, name: 'ב1' }); const b2 = await B.create({ adminId: u._id, name: 'ב2' }); await B.create({ adminId: o.u._id, name: 'FOREIGN99' });
+    const lt = await LT.create({ adminId: u._id, name: 'כיבוי אש משולב' });
+    await L.create({ branchId: b1._id, licenseTypeId: lt._id, issueDate: new Date('2026-01-01'), expiryDate: new Date(Date.now() + 20 * 86400000), createdBy: u._id });
+    const go = async (obj, prompt, tok = t) => { ask.mockResolvedValueOnce({ text: JSON.stringify(obj), costUsd: 0 }); return (await request(app).post('/api/ai/reports/ask').set('Authorization', `Bearer ${tok}`).send({ prompt }).expect(200)).body; };
+    const P = 'איפה חסר כיבוי אש משולב, איפה קיים ומה עומד לפוג';
+    const r = await go({ multi: [{ report: 'licenses_missing', type: 'כיבוי אש משולב' }, { report: 'licenses_all', type: 'כיבוי אש משולב' }, { report: 'licenses_expiring', type: 'כיבוי אש משולב', days: 30 }] }, P);
+    expect(r.report).toBe('multi'); expect(r.sections.map((x) => x.report)).toEqual(['licenses_missing', 'licenses_all', 'licenses_expiring']); expect(r.sections.map((x) => x.count)).toEqual([1, 1, 1]);
+    expect(r.rows.every((x) => x.section)).toBe(true); expect(JSON.stringify(r)).not.toContain('FOREIGN99');
+    // a type that is not in the user's own words is refused, a non-license part is refused (falls back to no report), one part is not a combined report
+    expect((await go({ multi: [{ report: 'licenses_missing', type: 'כיבוי אש משולב' }, { report: 'licenses_all', type: 'כיבוי אש משולב' }] }, 'איפה חסר ואיפה קיים')).message).toContain('לא הופיע');
+    expect((await go({ multi: [{ report: 'licenses_all' }, { report: 'team_overview' }] }, P)).report).not.toBe('multi');
+    expect((await go({ multi: [{ report: 'licenses_all' }] }, P)).report).not.toBe('multi');
+  });
   it('licenses_missing: branches with no current license of the named type (or only an expired one); type required; manager scoped; export route', async () => {
     const L = (await import('../src/models/License.js')).default; const LT = (await import('../src/models/LicenseType.js')).default; const B = (await import('../src/models/Branch.js')).default;
     const { u, t } = await mk({ aiEnabled: true }); const o = await mk({ aiEnabled: true });
