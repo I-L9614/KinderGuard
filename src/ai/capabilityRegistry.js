@@ -63,6 +63,7 @@ export const AI_CAPABILITIES = {
   'POST /api/users/password/reset': { status: 'excluded', tier: 'security' },
   'GET /api/users/me': { status: 'built', tier: 'read', covers: 'report my_profile: the caller own name, email, role, AI flag and branches; never a password, token or another user' },
   'GET /api/users': { status: 'partial', tier: 'read', covers: 'team_overview: name, role, AI flag, branch names for up to 50 users (total stated) with optional filters role, AI flag, branch name, name text (each must be written in the request; unknown or ambiguous branch refused); no emails; the generic CSV button exports the shown rows, and when the total exceeds 50 a second button runs a server-side export of the whole filtered list (Admin only, no model, no emails, cap 500 with the cap stated)' },
+  'PUT /api/users/me/notification-prefs': { status: 'excluded', tier: 'normal', covers: 'each user own notification choice is changed in settings only, not through the assistant' },
   'POST /api/users': { status: 'built', tier: 'permissions', stepUp: true, covers: 'create user: name, email, role, branches, AI flag, initial password typed on the secure card' },
 };
 // AI-router routes (not app routes): kept apart so the app-route coverage gate stays exact, but listed in the matrix.
