@@ -191,6 +191,8 @@
   .report-table tr{break-inside:avoid;page-break-inside:avoid}
   .report-block .section-heading,.report-summary{break-after:avoid;page-break-after:avoid}
   body{background:#fff}
+  body.printing-misc-report .welcome-row,body.printing-misc-report .stats-grid,body.printing-misc-report .panel:not(.misc-report-panel),body.printing-misc-report .misc-report-panel .section-heading .button-row,body.printing-misc-report .misc-report-panel>.section-heading,body.printing-misc-report .misc-report-panel>.report-ui{display:none!important}
+  body.printing-misc-report .misc-report-panel{display:block!important}
 }
 @media(max-width:620px){.report-scope{align-items:flex-start;flex-direction:column;gap:5px}.report-table{font-size:12px}}
 

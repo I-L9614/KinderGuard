@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import Branch from '../models/Branch.js';
 import Authority from '../models/Authority.js';
 import RentPayment from '../models/RentPayment.js';
+import MiscPayment from '../models/MiscPayment.js';
+import Supplier from '../models/Supplier.js';
 import { getAdminId } from '../utils/access.js';
 import { normName } from '../utils/normName.js';
 import { roundShekel, shekel } from '../utils/money.js';
@@ -30,6 +32,12 @@ export const FREE_ENTITIES = {
     groupBy: ['branch', 'authority', 'month', 'status'],
     metrics: ['list', 'sum', 'count'],
   },
+  misc_payments: {
+    adminOnly: true,
+    label: 'תשלומים שונים לספקים בטווח תאריכים חופשי',
+    groupBy: ['supplier', 'month', 'status', 'method', 'branch'],
+    metrics: ['list', 'sum', 'count'],
+  },
   licenses_missing: {
     adminOnly: false,
     label: 'סניפים שחסרים להם כמה סוגי אישורים בבקשה אחת',
@@ -41,6 +49,7 @@ export const freeReportSystem = () => { const t = israelToday(); return `אתה 
 התאריך היום: ${t.toISOString().slice(0, 10)}. "השנה" = ${t.getUTCFullYear()}, "החודש" = החודש הקלנדרי הנוכחי. חודש בלי שנה = ההופעה האחרונה של אותו חודש.
 מבנה כללי: {"entity": אחת מ-${Object.keys(FREE_ENTITIES).join(', ')}, "title": "כותרת קצרה בעברית", ...שדות לפי הישות}. אם משהו חסר או לא ברור (איזה סניף, אילו תאריכים, איזה סוג אישור) החזר {"clarify": "שאלת הבהרה קצרה בעברית"}. אם הבקשה לא מתאימה לאף ישות החזר {"entity": null}.
 ישות rent_payments - תשלומי שכירות בטווח חופשי: {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD" (כולל; כשיש תנאי אחר כמו סטטוס או סניף אפשר לדלג על התאריכים והשרת יכסה הכול), "branch": "שם סניף כפי שנכתב בבקשה" (אופציונלי), "authority": "שם גוף משלם כפי שנכתב" (אופציונלי), "status": Pending|Handed|Cleared|Cancelled (רק אם נכתב במפורש: ממתין/נמסר/נפרע/בוטל), "groupBy": branch|authority|month|status (אופציונלי - פירוט לפי), "metric": list|sum|count (list=רשימת תשלומים, sum=סכומים, count=כמה תשלומים; ברירת מחדל: sum כשיש groupBy, אחרת list)}. המר תאריכים בעברית ל-ISO: "ממרץ עד מאי 2026" = from 2026-03-01 to 2026-05-31. "כל 2025" = 2025-01-01 עד 2025-12-31.
+ישות misc_payments - תשלומים שונים לספקים (לא שכירות; צ'קים והעברות לספק קבוע או בלי ספק): {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD" (כולל; כשיש תנאי אחר אפשר לדלג), "supplier": "שם ספק כפי שנכתב בבקשה" (אופציונלי), "status": Pending|Handed|Cleared|Cancelled (רק אם נכתב במפורש), "method": cheque|transfer (רק אם נכתב: צ'ק/העברה), "branch": "שם סניף כפי שנכתב בבקשה" (אופציונלי, תשלומים ששויכו לסניף), "groupBy": supplier|month|status|method|branch (אופציונלי), "metric": list|sum|count}.
 ישות licenses_missing - סניפים שחסר להם אישור אחד או יותר (אין להם בכלל, או שפג התוקף): {"types": ["שם סוג אישור כפי שנכתב", ...] (חובה, עד 5), "branch": "שם סניף כפי שנכתב" (אופציונלי), "intersect": true רק כשמבקשים מעונות שחסרים להם כל הסוגים יחד (גם וגם)}. דוגמה: "אילו מעונות חסרים להם גם בודק חשמל 5 שנתי וגם חשמלאי מוסמך שנתי" = {"entity":"licenses_missing","types":["בודק חשמל 5 שנתי","חשמלאי מוסמך שנתי"],"intersect":true}.
 אם יש שיחה קודמת, ההודעה הנוכחית היא ההמשך שלה: פתור הפניות לפי ההקשר.`; };
 
@@ -70,6 +79,29 @@ export const parseFreeSpec = (raw, user, traceText) => {
     }
     if (o.groupBy != null && o.groupBy !== '') { if (!FREE_ENTITIES.rent_payments.groupBy.includes(o.groupBy)) return null; spec.groupBy = o.groupBy; }
     spec.metric = FREE_ENTITIES.rent_payments.metrics.includes(o.metric) ? o.metric : (spec.groupBy ? 'sum' : 'list');
+    if (spec.groupBy && spec.metric === 'list') spec.metric = 'sum';
+    return { spec };
+  }
+  if (o.entity === 'misc_payments') {
+    const hasOther = !!(o.supplier || o.status || o.method || o.branch);
+    if (!o.from && !o.to && hasOther) { o.from = '2020-01-01'; o.to = '2100-01-01'; }
+    if (!validDay(o.from) || !validDay(o.to) || o.from > o.to) return { clarify: 'לאיזה טווח תאריכים? כתבו מאיזה תאריך עד איזה תאריך.' };
+    if (o.from < '2020-01-01') return { clarify: 'אפשר להפיק דוח החל מינואר 2020.' };
+    spec.from = o.from; spec.to = o.to;
+    if (o.supplier != null && o.supplier !== '') { const v = tracedName(o.supplier); if (!v) return { untraced: true }; spec.supplier = v; }
+    if (o.branch != null && o.branch !== '') { const v = tracedName(o.branch); if (!v) return { untraced: true }; spec.branch = v; }
+    if (o.status != null && o.status !== '') {
+      const w = PSTATUS_WORDS[o.status];
+      if (!w || !w.test(traceText || '')) return { untraced: true };
+      spec.status = o.status;
+    }
+    if (o.method != null && o.method !== '') {
+      const w = { cheque: /צ'?ק|שיק/, transfer: /העברה|העברות/ }[o.method];
+      if (!w || !w.test(traceText || '')) return { untraced: true };
+      spec.method = o.method;
+    }
+    if (o.groupBy != null && o.groupBy !== '') { if (!FREE_ENTITIES.misc_payments.groupBy.includes(o.groupBy)) return null; spec.groupBy = o.groupBy; }
+    spec.metric = FREE_ENTITIES.misc_payments.metrics.includes(o.metric) ? o.metric : (spec.groupBy ? 'sum' : 'list');
     if (spec.groupBy && spec.metric === 'list') spec.metric = 'sum';
     return { spec };
   }
@@ -108,6 +140,50 @@ export const runFreeReport = async (user, spec, { runReport }) => {
       out.note = `חסר אצל ${rows.length ? new Set(rows.map((r) => r.branch)).size : 0} מתוך ${meta.applicable} סניפים שבהם נדרש האישור.`;
     }
     out.rows = rows;
+    return out;
+  }
+  if (spec.entity === 'misc_payments') {
+    const q = { adminId, dueDate: { $gte: new Date(`${spec.from}T00:00:00Z`), $lte: new Date(`${spec.to}T23:59:59Z`) } };
+    if (spec.status === 'Open') q.status = { $in: ['Pending', 'Handed'] }; else if (spec.status) q.status = spec.status; else q.status = { $ne: 'Cancelled' };
+    if (spec.method) q.method = spec.method;
+    out.filters.push(spec.to >= '2100-01-01' ? 'כל התאריכים' : `טווח: ${spec.from.split('-').reverse().join('.')} עד ${spec.to.split('-').reverse().join('.')}`);
+    if (spec.status) out.filters.push(`סטטוס: ${spec.status === 'Open' ? 'פתוחים (ממתינים או צ׳ק שנמסר)' : STATUS_HE[spec.status]}`);
+    if (spec.method) out.filters.push(`אמצעי: ${spec.method === 'cheque' ? 'צ׳ק' : 'העברה'}`);
+    if (spec.supplier) {
+      const sups = await Supplier.find({ adminId }).select('name').lean();
+      const n = normName(spec.supplier); const hit = sups.filter((x) => normName(x.name) === n || normName(x.name).includes(n) || n.includes(normName(x.name)));
+      if (!hit.length) return { ...out, rows: [], note: `לא נמצא ספק בשם "${spec.supplier}".` };
+      q.supplierId = { $in: hit.map((x) => x._id) }; out.filters.push(`ספק: ${spec.supplier}`);
+    }
+    if (spec.branch) {
+      const bs = await Branch.find({ adminId }).select('name').lean();
+      const n = normName(spec.branch); const hit = bs.filter((b) => normName(b.name) === n || normName(b.name).includes(n) || n.includes(normName(b.name)));
+      if (!hit.length) return { ...out, rows: [], note: `לא נמצא סניף בשם "${spec.branch}".` };
+      q.branchId = { $in: hit.map((b) => b._id) }; out.filters.push(`סניף: ${spec.branch}`);
+    }
+    const ps = await MiscPayment.find(q).sort({ dueDate: 1 }).select('supplierName branchName dueDate amount method status description').lean();
+    const rounded = ps.map((x) => ({ ...x, r: roundShekel(x.amount), sup: x.supplierName || 'ללא ספק', br: x.branchName || 'ללא סניף (ארגוני)' }));
+    const summarize = (keyOf, labelOf) => {
+      const by = new Map();
+      for (const x of rounded) { const k = keyOf(x); const cur = by.get(k) || { name: labelOf(x, k), count: 0, total: 0 }; cur.count += 1; cur.total += x.r; by.set(k, cur); }
+      const groups = [...by.values()].sort((a, b) => String(a.name).localeCompare(String(b.name), 'he'));
+      return { total: groups.reduce((s, g) => s + g.total, 0), groups };
+    };
+    if ((spec.metric === 'count' || spec.metric === 'sum') && !spec.groupBy) {
+      const s = summarize(() => '', () => '');
+      out.rows = [{ summary: `${ps.length} תשלומים · סכום כולל ${shekel(s.total)}` }];
+      return out;
+    }
+    if (spec.groupBy) {
+      const keyOf = { supplier: (x) => x.sup, branch: (x) => x.br, month: (x) => monthKey(x.dueDate), status: (x) => x.status, method: (x) => x.method }[spec.groupBy];
+      const labelOf = { supplier: (x) => x.sup, branch: (x) => x.br, month: (x, k) => monthLabel(k), status: (x) => GROUP_LABEL[x.status] || x.status, method: (x) => (x.method === 'cheque' ? 'צ׳קים' : 'העברות') }[spec.groupBy];
+      out.summary = summarize(keyOf, labelOf);
+      out.rows = out.summary.groups.map((g) => ({ [spec.groupBy]: g.name, payments: `${g.count} תשלומים`, amount: g.total }));
+      return out;
+    }
+    const total = summarize(() => '', () => '').total;
+    out.note = `${ps.length} תשלומים בטווח · סכום כולל ${shekel(total)}`;
+    out.rows = rounded.slice(0, 200).map((x) => ({ supplier: x.sup, ...(x.branchName ? { branch: x.branchName } : {}), dueDate: new Date(x.dueDate).toISOString().slice(0, 10), amount: x.r, method: x.method === 'cheque' ? 'צ׳ק' : 'העברה', status: STATUS_HE[x.status] || x.status, ...(x.description ? { for: x.description } : {}) }));
     return out;
   }
   if (spec.entity === 'rent_payments') {

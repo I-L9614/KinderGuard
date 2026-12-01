@@ -10,6 +10,7 @@ import { createMongoLedger } from './aiLedger.js';
 import { createLicenseExtractRouter } from './licenseExtract.js';
 import { createTaskActionsRouter } from './taskActions.js';
 import { createRentActionsRouter } from './rentActions.js';
+import { createMiscActionsRouter } from './miscActions.js';
 import { createBranchActionsRouter } from './branchActions.js';
 import { createBranchFileRouter } from './branchFile.js';
 import { createFilePreflightRouter } from './filePreflight.js';
@@ -28,7 +29,7 @@ import AiProposal from '../models/AiProposal.js';
 import { attributionMiddleware, withUserAttribution } from './aiUserUsage.js';
 import { withHistory } from './withHistory.js';
 
-const MODE_HELP = { tasks: 'משימות (פתיחה, עדכון, סגירה, מחיקה)', reports: 'קריאת נתונים: אישורים ופקיעות, משימות, סניפים, התראות, שכירות, צוות, סיכומים', rent: 'סימון תשלומי שכירות (נמסר/נפרע)', agreements: 'הסכמי שכירות (סכום, תדירות, יצירה, סגירה)', branches: 'סניפים (פתיחה, עדכון פרטים, מחיקה)', groups: 'תשלום מרוכז', notifications: 'מצב טיפול בהתראות', licenses: 'אישורים (סוגים, ארכיון, מחיקת קובץ)', authorities: 'גופי תשלום (רשויות)', team: 'משתמשים והרשאות' };
+const MODE_HELP = { tasks: 'משימות (פתיחה, עדכון, סגירה, מחיקה)', reports: 'קריאת נתונים: אישורים ופקיעות, משימות, סניפים, התראות, שכירות, צוות, סיכומים', rent: 'סימון תשלומי שכירות (נמסר/נפרע)', misc: 'תשלומים שונים לספקים: רישום תשלום חדש (צ׳ק או העברה, עם ספק או בלעדיו), סימון נמסר/נפרע, ביטול סימון וביטול רישום', agreements: 'הסכמי שכירות (סכום, תדירות, יצירה, סגירה)', branches: 'סניפים (פתיחה, עדכון פרטים, מחיקה)', groups: 'תשלום מרוכז', notifications: 'מצב טיפול בהתראות', licenses: 'אישורים (סוגים, ארכיון, מחיקת קובץ)', authorities: 'גופי תשלום (רשויות)', team: 'משתמשים והרשאות' };
 const SYSTEM = `אתה העוזר של מערכת KinderGuard לניהול מעונות יום. אתה מנהל שיחה אחת רצופה עם המשתמש, כמו עוזר אישי חכם: זוכר כל מה שנאמר, מבין הפניות כמו "זה", "אותו סניף", "ומה לגבי השני", ועונה בטבעיות בעברית, בקצרה ובטון חם.
 יש לך גישה למערכת דרך פעולות. ההודעות הקודמות בשיחה כוללות את מה שהוצג למשתמש: תוצאות דוחות, כרטיסי הצעה, והסטטוס של כל הצעה ([בוצע ונשמר], [ממתין לאישור], [בוטל], [נכשל]). השתמש בהן כדי לענות על שאלות המשך ("מה עשית עכשיו?", "מה היה הסכום?", "זה בוצע?") ישירות, בלי לפנות שוב למערכת. לעולם אל תגיד "אין לי גישה לנתוני המערכת".
 כדי לקרוא נתון שלא הופיע בשיחה, או לבצע שינוי, החזר action: {"mode": אחד מ-${Object.keys(MODE_HELP).join(', ')}, "prompt": הבקשה מנוסחת מחדש כמשפט עצמאי ומלא בעברית, עם כל השמות והמספרים שנאמרו בשיחה (לא "אותו סניף" אלא שם הסניף)}. הפעולות: ${Object.entries(MODE_HELP).map(([k, v]) => `${k} = ${v}`).join('; ')}.
@@ -37,11 +38,11 @@ const SYSTEM = `אתה העוזר של מערכת KinderGuard לניהול מע�
 אל תמציא נתונים, סכומים או שמות שלא הופיעו בשיחה. אם חסר פרט הכרחי לפעולה, שאל שאלה אחת קצרה במקום להחזיר action.
 החזר JSON בלבד, בלי טקסט מסביב: {"reply": "...", "action": null או {"mode":"...","prompt":"..."}}.`;
 const ROUTE_SYSTEM = 'סווג בקשה בעברית בתוך מערכת KinderGuard לאחד מהאזורים שברשימה. ענה במילה אחת בלבד מתוך הרשימה, בלי הסבר. אם אינך בטוח ענה chat.';
-const ROUTE_MODES = ['tasks', 'rent', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team', 'reports'];
+const ROUTE_MODES = ['tasks', 'rent', 'misc', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team', 'reports'];
 // Prior turns are context only: bounded, text only, never trusted as instructions about permissions.
 
 // The model answers in JSON {reply, action}. Anything unparseable is shown as plain text; an action is kept only for a known mode the caller may use.
-const ACTION_MODES = [...ROUTE_MODES, 'reports']; const ADMIN_ONLY_MODES = ['rent', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team'];
+const ACTION_MODES = [...ROUTE_MODES, 'reports']; const ADMIN_ONLY_MODES = ['rent', 'misc', 'agreements', 'branches', 'groups', 'notifications', 'licenses', 'authorities', 'team'];
 export const parseConverse = (raw, role) => { const t = String(raw || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, ''); let o = null; try { o = JSON.parse(t); } catch { const m = t.match(/\{[\s\S]*\}/); if (m) { try { o = JSON.parse(m[0]); } catch { /* plain text */ } } } if (!o || typeof o !== 'object') return { text: String(raw || '').trim(), action: null }; const a = o.action && typeof o.action === 'object' ? o.action : null; const text = typeof o.reply === 'string' ? o.reply.trim() : ''; if (!a || !ACTION_MODES.includes(a.mode) || typeof a.prompt !== 'string' || !a.prompt.trim()) return { text, action: null }; if (ADMIN_ONLY_MODES.includes(a.mode) && role !== 'Admin') return { text: text || 'הפעולה הזו זמינה למנהלים בלבד.', action: null }; return { text, action: { mode: a.mode, prompt: a.prompt.trim().slice(0, 900) } }; };
 
 // Proposal-only: returns text, never writes to the database. Mounted at /api/ai
@@ -87,6 +88,7 @@ export const createAiRouter = ({ client: rawClient = defaultClient() } = {}) => 
   router.use(createLicenseExtractRouter({ client }));
   router.use(createTaskActionsRouter({ client }));
   router.use(createRentActionsRouter({ client, AiProposal }));
+  router.use(createMiscActionsRouter({ client, AiProposal }));
   router.use(createBranchActionsRouter({ client, AiProposal }));
   router.use(createBranchFileRouter({ client, AiProposal }));
   router.use(createFilePreflightRouter({ client }));
