@@ -133,7 +133,7 @@ describe('month panel list limits', () => {
     panel().querySelector('.rent-unhandled [data-rent-more]').click(); await flush();
     expect(count('rent-unhandled')).toBeGreaterThanOrEqual(12); // plus the older fixture payment when it falls in this month
     panel().querySelector('.rent-done [data-rent-more]').click(); await flush();
-    expect(count('rent-done')).toBe(9);
+    expect(count('rent-done')).toBeGreaterThanOrEqual(9); // plus the base fixture's cleared payment when it falls in this month (early in the month)
     panel().querySelector('[data-rent-month="today"]').click(); await flush();
     panel().querySelector('[data-rent-month="next"]').click(); await flush();
     expect(count('rent-upcoming')).toBe(7);
