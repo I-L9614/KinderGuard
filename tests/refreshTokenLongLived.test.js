@@ -36,14 +36,31 @@ describe('session survives closing the app', () => {
     const a = await ref(null, { shell: 'desktop', refreshToken: raw }).expect(200);
     expect(a.body.refreshToken).toBeTruthy(); expect(a.body.refreshToken).not.toBe(raw); expect(ck(a)).toBe(a.body.refreshToken);
   });
-  it('a client that missed several rotations is walked forward along the chain; other devices keep their sessions', async () => {
+  const rotate = async (t) => { await age(t, 25 * 3600 * 1000); return ck(await ref(t).expect(200)); };
+  const setRevokedAt = (ms) => RefreshToken.collection.updateMany({ revoked: true }, { $set: { updatedAt: new Date(Date.now() - ms) } });
+  it('lost-response recovery: one or two missed rotations within 48 hours are walked forward; other devices keep their sessions', async () => {
     const t1 = ck(await reg()); const other = ck(await reg());
-    await age(t1, 25 * 3600 * 1000); const t2 = ck(await ref(t1).expect(200)); await age(t2, 25 * 3600 * 1000); const t3 = ck(await ref(t2).expect(200)); await age(t3, 25 * 3600 * 1000); const t4 = ck(await ref(t3).expect(200));
-    // the client only ever saved t1 (killed before saving the rest); the old revocations are well past the grace window
-    await RefreshToken.collection.updateMany({ revoked: true }, { $set: { updatedAt: new Date(Date.now() - 3600 * 1000) } });
-    const back = await ref(t1).expect(200); expect(ck(back)).toBeTruthy(); expect(ck(back)).not.toBe(t4);
+    const t2 = await rotate(t1); const t3 = await rotate(t2); // the client only ever saved t1 (killed before saving the rest)
+    await setRevokedAt(3600 * 1000);
+    const back = await ref(t1).expect(200); expect(ck(back)).toBeTruthy(); expect(ck(back)).not.toBe(t3);
     expect((await ref(other).expect(200)).body.token).toBeTruthy();
-    expect(await RefreshToken.countDocuments({ tokenHash: require_hash(t4), revoked: false })).toBe(0);
+    expect(await RefreshToken.countDocuments({ tokenHash: require_hash(t3), revoked: false })).toBe(0);
+  });
+  it('three or more missed rotations are refused and only that chain is revoked, never the other devices', async () => {
+    const t1 = ck(await reg()); const other = ck(await reg());
+    const t2 = await rotate(t1); const t3 = await rotate(t2); const t4 = await rotate(t3);
+    await setRevokedAt(3600 * 1000);
+    await ref(t1).expect(401);
+    expect(await RefreshToken.countDocuments({ tokenHash: require_hash(t4), revoked: false })).toBe(0); // the chain's live head is retired
+    expect((await ref(other).expect(200)).body.token).toBeTruthy();
+  });
+  it('a stale token older than 48 hours is refused even with one replacement, chain revoked only', async () => {
+    const t1 = ck(await reg()); const other = ck(await reg());
+    const t2 = await rotate(t1); await setRevokedAt(49 * 3600 * 1000);
+    await ref(t1).expect(401);
+    expect(await RefreshToken.countDocuments({ tokenHash: require_hash(t2), revoked: false })).toBe(0);
+    expect((await ref(other).expect(200)).body.token).toBeTruthy();
+    await ref(t2).expect(401);
   });
   it('a dead shell copy no longer hides a good cookie, and a logged-out token still ends every session', async () => {
     const r = await reg(); const raw = ck(r);

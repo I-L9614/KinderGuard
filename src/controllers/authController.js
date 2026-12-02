@@ -21,7 +21,10 @@ const REUSE_GRACE_MS = parseInt(process.env.REFRESH_REUSE_GRACE_MS || '30000', 1
 // A refresh token is only replaced once it is this old. Replacing it on every 10-minute renewal made every renewal a chance for a
 // client that was closed or killed before saving the new token to come back with a stale one, several rotations behind.
 const rotateAfterMs = () => { const n = Number.parseInt(process.env.REFRESH_ROTATE_AFTER_MS ?? '', 10); return Number.isFinite(n) && n >= 0 ? n : 24 * 60 * 60 * 1000; };
-const CHAIN_MAX_STEPS = 12;
+// Lost-response recovery is bounded: at most this many replacements ahead of the presented token, and only within this long after it was
+// replaced. Beyond that the presenter must sign in again and only that token chain is revoked (never the user's other devices).
+const CHAIN_MAX_STEPS = 2;
+const CHAIN_RECOVERY_WINDOW_MS = parseInt(process.env.REFRESH_CHAIN_WINDOW_MS || String(48 * 60 * 60 * 1000), 10);
 const isShell = (req) => ['android', 'desktop'].includes(req.body?.shell);
 
 const createRefreshToken = async (userId, opts = {}) => {
@@ -101,7 +104,8 @@ export const refreshToken = async (req, res) => {
     if (tokenDoc.replacedByToken) {
       // Follow the replacement chain to the live head: a client that missed several rotations still holds a legitimate token.
       let head = null; let nextHash = tokenDoc.replacedByToken; let steps = 0;
-      while (nextHash && steps < CHAIN_MAX_STEPS) {
+      const withinWindow = Date.now() - new Date(tokenDoc.updatedAt || 0).getTime() <= CHAIN_RECOVERY_WINDOW_MS;
+      while (withinWindow && nextHash && steps < CHAIN_MAX_STEPS) {
         const n = await RefreshToken.findOne({ tokenHash: nextHash }); steps += 1;
         if (!n || n.expiresAt <= new Date()) break;
         if (!n.revoked) { head = n; break; }
@@ -124,6 +128,16 @@ export const refreshToken = async (req, res) => {
         if (isShell(req)) out.refreshToken = newRefresh.token;
         return res.json(out);
       }
+      // Out of bounds (too many replacements, too old, or the chain is broken): refuse, and retire only this token's own chain.
+      let live = 0; let h = tokenDoc.replacedByToken;
+      for (let i = 0; h && i < 50; i += 1) {
+        const n = await RefreshToken.findOne({ tokenHash: h });
+        if (!n) break;
+        if (!n.revoked) { n.revoked = true; await n.save(); live += 1; break; }
+        h = n.replacedByToken;
+      }
+      logger.warn(`refresh: stale token outside the recovery bounds for user ${tokenDoc.user} (steps=${steps}, withinWindow=${withinWindow}); chain revoked (${live} live), other sessions untouched`);
+      return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
     }
     if (tokenDoc.revokedReason === 'eviction') {
       // Retired by the session cap on an old device: just refuse; the other
