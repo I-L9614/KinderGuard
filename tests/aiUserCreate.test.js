@@ -37,3 +37,23 @@ describe('AI access on user creation', () => {
     expect(me.body.aiEnabled).not.toBe(true);
   });
 });
+
+describe('admin switch for AI access of an existing user', () => {
+  const patch = (id, body, token = adminToken) => request(app).patch(`/api/users/${id}/ai-access`).set('Authorization', `Bearer ${token}`).send(body);
+  it('turns the permission on and off, enforced by the AI routes, admin only, never self or another account', async () => {
+    const u = { name: 'Sw1', email: `sw1-${Date.now()}@example.com`, password: 'Password123' };
+    const id = (await request(app).post('/api/users').set('Authorization', `Bearer ${adminToken}`).send(u).expect(201)).body.id;
+    const login = async () => (await request(app).post('/api/users/login').send({ email: u.email, password: u.password }).expect(200)).body.token;
+    let t = await login();
+    await request(app).get('/api/ai/choices?list=branches').set('Authorization', `Bearer ${t}`).expect(403);
+    await patch(id, { aiEnabled: true }).expect(200);
+    await request(app).get('/api/ai/choices?list=branches').set('Authorization', `Bearer ${t}`).expect(200);
+    await patch(id, { aiEnabled: false }).expect(200);
+    await request(app).get('/api/ai/choices?list=branches').set('Authorization', `Bearer ${t}`).expect(403);
+    await patch(id, { aiEnabled: 'yes' }).expect(400);
+    await patch(id, { aiEnabled: true }, t).expect(403); // a manager cannot grant it, not even to themselves
+    const me = (await request(app).get('/api/users/me').set('Authorization', `Bearer ${adminToken}`)).body;
+    await patch(me._id || me.id, { aiEnabled: true }).expect(400); // no self change
+    await patch(new mongoose.Types.ObjectId().toString(), { aiEnabled: true }).expect(404);
+  });
+});

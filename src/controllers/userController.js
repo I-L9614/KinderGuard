@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import User from '../models/User.js';
 import Branch from '../models/Branch.js';
 import LoginLockout from '../models/LoginLockout.js';
@@ -106,11 +107,25 @@ export const createManagedUser = async (req, res) => {
   res.status(201).json({ id: user._id, name: user.name, email: user.email, role: user.role, accessibleBranches: user.accessibleBranches });
 };
 
+// Admin switch for the AI assistant permission of an existing user of the same account. Never the caller (no self lock-out) and never the
+// account owner. Only the flag changes; the server (requireAiAccess) and the UI keep enforcing it as before.
+export const setUserAiAccess = async (req, res) => {
+  const adminId = getAdminId(req.user);
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'המשתמש לא נמצא.' });
+  if (String(req.params.id) === String(req.user._id)) return res.status(400).json({ message: 'אי אפשר לשנות את ההרשאה של המשתמש שלכם.' });
+  const target = await User.findOne({ _id: req.params.id, adminId });
+  if (!target) return res.status(404).json({ message: 'המשתמש לא נמצא.' });
+  target.aiEnabled = req.body.aiEnabled === true;
+  await target.save();
+  logger.info(`user.ai_access by=${req.user._id} target=${target._id} aiEnabled=${target.aiEnabled}`);
+  res.json({ id: target._id, aiEnabled: target.aiEnabled });
+};
+
 // Everyone in the account except the caller. Note the exclusion is the CALLER,
 // not the account owner: a co-admin (adminId -> the owner) must still see the
 // owner here, both for the team list and for task assignment.
 export const listManagedUsers = async (req, res) => {
-  const users = await User.find({ adminId: getAdminId(req.user), _id: { $ne: req.user._id } }).select('name email role aiEnabled accessibleBranches createdAt').populate('accessibleBranches', 'name');
+  const users = await User.find({ adminId: getAdminId(req.user), _id: { $ne: req.user._id } }).select('name email role aiEnabled adminId accessibleBranches createdAt').populate('accessibleBranches', 'name');
   res.json(users);
 };
 
