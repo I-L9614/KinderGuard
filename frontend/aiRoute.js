@@ -26,12 +26,26 @@ const ENTITY = [
   ['branches', 3, /(כתובת|טלפון|מנהל(ת)?\s*(הסניף|המעון)|שם\s*(ה)?(סניף|מעון)|מספר\s*ילדים|סניף\s*חדש|מעון\s*חדש|פתח\s*(סניף|מעון)|תפתח\s*(סניף|מעון))/],
   ['branches', 1, /(סניף|מעון)/],
 ];
+// A list asked for in order to choose from it ("give me the list of approval types so I can choose"): shown as choice buttons, any topic.
+const CHOOSE = /(לבחור|שאבחר|לבחירה|אבחר|שאוכל לבחור|בחירה|לבחור ממנה|לבחור מתוכה|לבחור מתוכן|שאני אבחר)/;
+const CHOICE_TOPICS = [
+  ['license_types', /(סוג(י)?\s*(ה)?(אישור|רישיון)|אישורים|רישיונות|תעודות)/],
+  ['branches', /(סניפים|מעונות|הסניפים|המעונות)/],
+  ['authorities', /(רשויות|גופים\s*משלמים|גוף\s*משלם|מועצות)/],
+  ['suppliers', /(ספקים)/],
+  ['users', /(משתמשים|צוות)/],
+  ['tasks', /(משימות)/],
+  ['agreements', /(הסכמי שכירות|הסכמים)/],
+  ['reports', /(דוחות)/],
+];
+export const AI_CHOICE_ADMIN = ['authorities', 'suppliers', 'users', 'agreements'];
 const REPORT_ENTITY = /(ספק|תשלומים שונים|אישור|רישיון|משימ|משתמש|צוות|סניף|מעון|שכירות|תשלום|התרא|יומן|פג\s*תוקף|פוג|תוקף|חסר)/;
 
 export const routeAiPrompt = (text, { admin = false } = {}) => {
   const t = String(text || '').trim();
   if (!t) return { kind: 'chat' };
   if (APPROVE.test(t)) return { kind: 'approval-word' };
+  if (CHOOSE.test(t)) { const hit = CHOICE_TOPICS.find(([, re]) => re.test(t)); if (hit) return { kind: 'choices', list: hit[0] }; }
   const change = CHANGE.test(t); const read = READ.test(t);
   const score = {};
   for (const [mode, w, re] of ENTITY) if (re.test(t)) score[mode] = (score[mode] || 0) + w;
@@ -46,4 +60,11 @@ export const routeAiPrompt = (text, { admin = false } = {}) => {
   }
   if (read && REPORT_ENTITY.test(t)) return { kind: 'mode', mode: 'reports' };
   return { kind: 'chat' };
+};
+
+export const reportFileName = (parts, now = new Date()) => {
+  const p2 = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}_${p2(now.getHours())}${p2(now.getMinutes())}`;
+  const body = parts.map((x) => String(x || '').replace(/<[^>]*>/g, ' ').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' - ').slice(0, 110).trim();
+  return `KinderGuard - ${body || 'דוח'} - ${stamp}`;
 };
