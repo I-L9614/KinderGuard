@@ -9,12 +9,22 @@ const COMMON_PASSWORDS = new Set([
   'abcd1234', 'letmein123', 'qazwsx123', '12345678910',
 ]);
 
+// Passwords an admin sets for a user they create (screen and assistant): minimum 8, the same common-password blocklist.
+export const MANAGED_PASSWORD_MIN_LENGTH = 8;
+export const MANAGED_PASSWORD_MESSAGE = 'הסיסמה חייבת להכיל לפחות 8 תווים ולא להיות סיסמה נפוצה.';
 export const PASSWORD_POLICY_MESSAGE = 'הסיסמה חייבת להכיל לפחות 10 תווים ולא להיות סיסמה נפוצה.';
 
 export const passwordPolicyError = (password) => {
   const pw = String(password || '');
   if (pw.length < PASSWORD_MIN_LENGTH) return PASSWORD_POLICY_MESSAGE;
   if (COMMON_PASSWORDS.has(pw.toLowerCase())) return PASSWORD_POLICY_MESSAGE;
+  return null;
+};
+
+export const managedPasswordError = (password) => {
+  const pw = String(password || '');
+  if (pw.length < MANAGED_PASSWORD_MIN_LENGTH) return MANAGED_PASSWORD_MESSAGE;
+  if (COMMON_PASSWORDS.has(pw.toLowerCase())) return MANAGED_PASSWORD_MESSAGE;
   return null;
 };
 

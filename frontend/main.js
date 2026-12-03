@@ -239,7 +239,7 @@ const renderForgot = () => {
 const renderReset = (token) => {
   removeMobileNav();
   headerActions.innerHTML = '';
-  app.innerHTML = `<section class="auth-layout"><div class="auth-intro"><div class="eyebrow">ניהול אישורים למעונות יום</div><h2>כל הסניפים.<br>כל האישורים.<br><span>בלי לפספס חידוש.</span></h2><p>מקום אחד לעקוב אחרי אישורים, מועדי פקיעה ומשימות חידוש.</p><div class="auth-decoration"><span>✓</span><span>30 יום</span><span>7 ימים</span><span>יום הפקיעה</span></div></div><div class="panel auth-panel"><h3 class="auth-title">בחירת סיסמה חדשה</h3><form id="resetForm"><label>סיסמה חדשה<input name="password" type="password" autocomplete="new-password" minlength="10" required></label><label>אימות סיסמה<input name="confirm" type="password" autocomplete="new-password" minlength="10" required></label><button class="primary full" type="submit">עדכון הסיסמה</button><p class="muted">הסיסמה חייבת להכיל לפחות 10 תווים.</p></form><button type="button" id="resetToLogin" class="text-button">חזרה להתחברות</button></div></section>`;
+  app.innerHTML = `<section class="auth-layout"><div class="auth-intro"><div class="eyebrow">ניהול אישורים למעונות יום</div><h2>כל הסניפים.<br>כל האישורים.<br><span>בלי לפספס חידוש.</span></h2><p>מקום אחד לעקוב אחרי אישורים, מועדי פקיעה ומשימות חידוש.</p><div class="auth-decoration"><span>✓</span><span>30 יום</span><span>7 ימים</span><span>יום הפקיעה</span></div></div><div class="panel auth-panel"><h3 class="auth-title">בחירת סיסמה חדשה</h3><form id="resetForm"><label>סיסמה חדשה<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><label>אימות סיסמה<input name="confirm" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary full" type="submit">עדכון הסיסמה</button><p class="muted">הסיסמה חייבת להכיל לפחות 8 תווים.</p></form><button type="button" id="resetToLogin" class="text-button">חזרה להתחברות</button></div></section>`;
   document.getElementById('resetToLogin').onclick = () => { history.replaceState(null, '', location.pathname + location.search); renderAuth(); };
   document.getElementById('resetForm').onsubmit = async (event) => {
     event.preventDefault(); const form = new FormData(event.currentTarget);
@@ -341,7 +341,9 @@ const loadApp = async () => {
     if (state.expectUserId && String(me._id || me.id) !== state.expectUserId) { endSession(); state.expectUserId = null; renderAuth(); toast('הכניסה לא הושלמה. נסו להיכנס שוב.', 'danger'); return; }
     state.expectUserId = null;
     state.user = me;
-    [state.branches, state.licenses, state.alerts, state.tasks] = await Promise.all([api('/api/branches'), api('/api/licenses'), api('/api/notifications'), api('/api/tasks')]);
+    [state.allBranches, state.licenses, state.alerts, state.tasks] = await Promise.all([api('/api/branches'), api('/api/licenses'), api('/api/notifications'), api('/api/tasks')]);
+    // Offices (kind property) live only in the rent module: every daycare screen keeps working from the daycare-only list.
+    state.branches = state.allBranches.filter((b) => b.kind !== 'property');
     state.types = await api('/api/license-types');
     if (state.branchId && !state.branches.some((b) => b._id === state.branchId)) state.branchId = null;
     render();
@@ -925,13 +927,14 @@ const branchForm = async (branch = null) => {
   let authorities = [];
   try { authorities = await api('/api/rent/authorities'); } catch {}
   const payerOptions = ['<option value="">ללא שיוך</option>'].concat(authorities.map((a) => `<option value="${a._id}"${branch && String(branch.authorityId?._id || branch.authorityId || '') === a._id ? ' selected' : ''}>${esc(a.name)}${a.type === 'private' ? ' (פרטי)' : ''}</option>`)).join('');
-  const m = modal(branch ? 'עריכת סניף' : 'הוספת סניף', `<form id="branchForm" class="form-grid"><label>שם הסניף<input name="name" required maxlength="120" value="${esc(branch?.name || '')}"></label><label>כתובת<input name="address" maxlength="240" value="${esc(branch?.address || '')}"></label><label>מספר ילדים מרבי<input name="maxChildren" type="number" min="0" value="${branch?.maxChildren ?? ''}"></label><label>מנהלת<input name="managerName" maxlength="120" value="${esc(branch?.managerName || '')}"></label><label>טלפון<input name="phone" maxlength="40" value="${esc(branch?.phone || '')}"></label><label>מיילים (מופרדים בפסיק)<input name="emails" maxlength="400" value="${esc((branch?.emails || []).join(', '))}"></label><label>מקבל התשלום (שכירות)<select name="authorityId">${payerOptions}</select></label><button class="primary">שמירת סניף</button></form>`);
+  const m = modal(branch ? 'עריכת סניף' : 'הוספת סניף', `<form id="branchForm" class="form-grid">${branch ? '' : '<label>סוג<select name="kind"><option value="daycare">מעון</option><option value="property">משרד (נכס שכור, מופיע רק בשכירות)</option></select></label>'}<label>שם הסניף<input name="name" required maxlength="120" value="${esc(branch?.name || '')}"></label><label>כתובת<input name="address" maxlength="240" value="${esc(branch?.address || '')}"></label><label>מספר ילדים מרבי<input name="maxChildren" type="number" min="0" value="${branch?.maxChildren ?? ''}"></label><label>מנהלת<input name="managerName" maxlength="120" value="${esc(branch?.managerName || '')}"></label><label>טלפון<input name="phone" maxlength="40" value="${esc(branch?.phone || '')}"></label><label>מיילים (מופרדים בפסיק)<input name="emails" maxlength="400" value="${esc((branch?.emails || []).join(', '))}"></label><label>מקבל התשלום (שכירות)<select name="authorityId">${payerOptions}</select></label><button class="primary">שמירת סניף</button></form>`);
   m.wrap.querySelector('form').onsubmit = async (e) => {
     e.preventDefault(); const f = new FormData(e.currentTarget);
     const body = { name: f.get('name'), address: f.get('address'), maxChildren: f.get('maxChildren') || undefined, managerName: f.get('managerName'), phone: f.get('phone'), emails: f.get('emails'), authorityId: f.get('authorityId') || null };
+    const isOffice = !branch && f.get('kind') === 'property'; if (isOffice) body.kind = 'property';
     try {
       if (branch) { await api(`/api/branches/${branch._id}`, { method: 'PATCH', body: JSON.stringify(body) }); toast('הסניף עודכן', 'success'); }
-      else { await api('/api/branches', { method: 'POST', body: JSON.stringify(body) }); toast('הסניף נוסף', 'success'); }
+      else { await api('/api/branches', { method: 'POST', body: JSON.stringify(body) }); toast(isOffice ? 'המשרד נוסף. הוא מופיע בשכירות בלבד, ואפשר ליצור לו הסכם שם.' : 'הסניף נוסף', 'success'); }
       m.close(); await loadApp(); if (state.branchId) await renderBranch();
     } catch (error) { toast(error.message, 'danger'); }
   };
@@ -1638,10 +1641,10 @@ const authorityForm = () => {
 
 const rentAgreementForm = () => {
   const authorities = state.rent?.authorities || [];
-  if (!state.branches.length) return toast('צריך להגדיר סניף לפני הוספת הסכם שכירות', 'warning');
+  if (!(state.allBranches || state.branches).length) return toast('צריך להגדיר סניף או משרד לפני הוספת הסכם שכירות', 'warning');
   if (!authorities.length) return toast('צריך להגדיר רשות לפני הוספת הסכם שכירות', 'warning');
   const m = modal('הסכם שכירות חדש', `<form id="rentAgreementForm" class="form-grid">
-    <div class="two-col"><label>מעון / משרד<select name="branchId">${state.branches.map((b) => `<option value="${b._id}">${esc(b.name)}${b.kind === 'property' ? ' (משרד)' : ''}</option>`).join('')}</select></label>
+    <div class="two-col"><label>מעון / משרד<select name="branchId">${(state.allBranches || state.branches).map((b) => `<option value="${b._id}">${esc(b.name)}${b.kind === 'property' ? ' (משרד)' : ''}</option>`).join('')}</select></label>
     <label>מקבל התשלום<select name="authorityId">${authorities.map((a) => `<option value="${a._id}">${esc(a.name)}</option>`).join('')}</select></label></div>
     <label>כיוון התשלום<select name="direction"><option value="outgoing">אנחנו משלמים לגוף (שכירות)</option><option value="incoming">הגוף משלם לנו</option></select></label>
     <div class="two-col"><label>תדירות תשלום<select name="frequency"><option value="monthly">חודשי</option><option value="quarterly">רבעוני</option><option value="annual">שנתי</option><option value="custom">מועדים מותאמים</option></select></label>

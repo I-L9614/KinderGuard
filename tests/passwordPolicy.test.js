@@ -3,7 +3,7 @@ import path from 'path';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
-import { passwordPolicyError, maskEmail, PASSWORD_POLICY_MESSAGE } from '../src/utils/passwordPolicy.js';
+import { passwordPolicyError, managedPasswordError, MANAGED_PASSWORD_MESSAGE, maskEmail, PASSWORD_POLICY_MESSAGE } from '../src/utils/passwordPolicy.js';
 
 let app;
 let mongoServer;
@@ -52,6 +52,20 @@ describe('password policy', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ name: 'Branch User', email: `branch-${Date.now()}@example.com`, password: 'S3cure-Branch-99', role: 'Manager' })
       .expect(201);
+  });
+
+  it('an admin-created user needs 8 characters, the blocklist still applies, and signup keeps 10', async () => {
+    expect(managedPasswordError('abcd123')).toBe(MANAGED_PASSWORD_MESSAGE);
+    expect(managedPasswordError('Xyz-9876')).toBe(null);
+    expect(managedPasswordError('password')).toBe(MANAGED_PASSWORD_MESSAGE);
+    expect(managedPasswordError('12345678')).toBe(MANAGED_PASSWORD_MESSAGE);
+    expect(passwordPolicyError('Xyz-9876')).toBe(PASSWORD_POLICY_MESSAGE);
+    const login = await request(app).post('/api/users/login')
+      .send({ email: (await mongoose.connection.db.collection('users').findOne({ email: /strong-/ })).email, password: 'K1nderGuard-2026!' }).expect(200);
+    const post = (password) => request(app).post('/api/users').set('Authorization', `Bearer ${login.body.token}`)
+      .send({ name: 'Eight', email: `eight-${Date.now()}-${Math.random()}@example.com`, password, role: 'Manager' });
+    const weak = await post('Abcd123').expect(400); expect(JSON.stringify(weak.body)).toContain('8 תווים');
+    await post('Xyz-9876').expect(201);
   });
 
   it('maskEmail keeps the domain but hides the local part', () => {

@@ -164,6 +164,8 @@ describe('password reset', () => {
     const raw = tokenFromMail(sentMails[before]);
     const r = await request(app).post('/api/users/password/reset').send({ token: raw, password: 'short' }).expect(400);
     expect(r.body.message).toContain('סיסמה');
+    const seven = await request(app).post('/api/users/password/reset').send({ token: raw, password: 'Xyz-123' }).expect(400); expect(JSON.stringify(seven.body)).toContain('8 תווים');
+    await request(app).post('/api/users/password/reset').send({ token: raw, password: '12345678' }).expect(400); // common passwords stay blocked
     await request(app).post('/api/users/password/reset').send({ token: raw, password: NEW_PASSWORD }).expect(200);
   });
 

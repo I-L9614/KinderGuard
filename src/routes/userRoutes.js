@@ -6,7 +6,7 @@ import { forgotPassword, resetPassword } from '../controllers/passwordResetContr
 import { protect, authorizeRoles } from '../middleware/authMiddleware.js';
 import { handleValidation } from '../middleware/validationMiddleware.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
-import { passwordPolicyError, PASSWORD_POLICY_MESSAGE } from '../utils/passwordPolicy.js';
+import { passwordPolicyError, PASSWORD_POLICY_MESSAGE, managedPasswordError, MANAGED_PASSWORD_MESSAGE } from '../utils/passwordPolicy.js';
 
 const router = express.Router();
 
@@ -47,13 +47,13 @@ export const passwordResetLimiter = rateLimit({
 router.post('/password/forgot', passwordResetLimiter, [body('identifier').isString().trim().isLength({ min: 1, max: 200 }), handleValidation], asyncHandler(forgotPassword));
 router.post('/password/reset', passwordResetLimiter, [
   body('token').isString().isLength({ min: 32, max: 128 }),
-  body('password').custom((pw) => !passwordPolicyError(pw)).withMessage(PASSWORD_POLICY_MESSAGE),
+  body('password').custom((pw) => !managedPasswordError(pw)).withMessage(MANAGED_PASSWORD_MESSAGE),
   handleValidation,
 ], asyncHandler(resetPassword));
 router.post('/register', loginLimiter, [body('name').trim().notEmpty(), body('email').isEmail(), body('password').custom((pw) => !passwordPolicyError(pw)).withMessage(PASSWORD_POLICY_MESSAGE), handleValidation], asyncHandler(registerUser));
 router.get('/me', asyncHandler(protect), asyncHandler(getCurrentUser));
 router.put('/me/notification-prefs', asyncHandler(protect), asyncHandler(updateNotificationPrefs));
 router.get('/', asyncHandler(protect), authorizeRoles('Admin'), asyncHandler(listManagedUsers));
-router.post('/', asyncHandler(protect), authorizeRoles('Admin'), [body('name').trim().notEmpty(), body('email').isEmail(), body('password').custom((pw) => !passwordPolicyError(pw)).withMessage(PASSWORD_POLICY_MESSAGE), body('role').optional().isIn(['Admin', 'Manager']), body('accessibleBranches').optional().isArray(), body('aiEnabled').optional().isBoolean(), handleValidation], asyncHandler(createManagedUser));
+router.post('/', asyncHandler(protect), authorizeRoles('Admin'), [body('name').trim().notEmpty(), body('email').isEmail(), body('password').custom((pw) => !managedPasswordError(pw)).withMessage(MANAGED_PASSWORD_MESSAGE), body('role').optional().isIn(['Admin', 'Manager']), body('accessibleBranches').optional().isArray(), body('aiEnabled').optional().isBoolean(), handleValidation], asyncHandler(createManagedUser));
 router.patch('/:id/ai-access', asyncHandler(protect), authorizeRoles('Admin'), [body('aiEnabled').isBoolean({ strict: true }), handleValidation], asyncHandler(setUserAiAccess));
 export default router;

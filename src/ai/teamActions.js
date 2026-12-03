@@ -6,7 +6,7 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import Branch from '../models/Branch.js';
 import { getAdminId } from '../utils/access.js';
 import { createManagedUser } from '../controllers/userController.js';
-import { passwordPolicyError } from '../utils/passwordPolicy.js';
+import { managedPasswordError } from '../utils/passwordPolicy.js';
 import logger from '../utils/logger.js';
 import { requireAiAccess } from './aiAccess.js';
 
@@ -38,7 +38,7 @@ const fail = (statusCode, message) => Object.assign(new Error(message), { status
 export const runTeamAction = async (user, a, extra = {}) => {
   if (user.role !== 'Admin') throw fail(403, 'הוספת משתמשים מותרת למנהל חשבון בלבד');
   const role = extra.role; if (!['Manager', 'Admin'].includes(role)) throw fail(400, 'בחרו תפקיד');
-  const perr = passwordPolicyError(extra.password); if (perr) throw fail(400, typeof perr === 'string' ? perr : 'הסיסמה אינה עומדת בכללי הסיסמה');
+  const perr = managedPasswordError(extra.password); if (perr) throw fail(400, typeof perr === 'string' ? perr : 'הסיסמה אינה עומדת בכללי הסיסמה');
   let status = 200; let payload; const res = { status(c) { status = c; return res; }, json(v) { payload = v; return res; } };
   await createManagedUser({ user, body: { name: a.name, email: a.email, password: extra.password, role, accessibleBranches: role === 'Manager' ? a.branchIds : [], aiEnabled: extra.aiEnabled === true } }, res);
   if (status >= 400) throw fail(status, payload?.message || 'הפעולה נכשלה');
