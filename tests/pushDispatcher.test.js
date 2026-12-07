@@ -91,7 +91,9 @@ describe('dispatchDuePushes - account alerts (license/rent)', () => {
     const second = await dispatchDuePushes({ now: AFTER_11, send });
     expect(second.accountPushed).toBe(0);
     expect(calls).toHaveLength(3);
-    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}` })).toBe(1);
+    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}:u${admin._id}` })).toBe(1);
+    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}:u${coManager._id}` })).toBe(1);
+    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}:u${manager._id}` })).toBe(0); // branch user is not in the audience
   });
 
   it('collapses several fresh alerts into one summary push (no burst)', async () => {
@@ -105,6 +107,40 @@ describe('dispatchDuePushes - account alerts (license/rent)', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].payload.body).toContain('3 התראות');
     expect(calls[0].payload.tag).toBe('topic:alerts');
+  });
+
+  it('a send that failed everywhere is retried next sweep, without re-pushing delivered users', async () => {
+    await subscribe(admin, 1);
+    await subscribe(coManager, 1);
+    const notification = await licenseAlert();
+    let failCo = true;
+    const calls = [];
+    const send = async (sub, body) => {
+      if (failCo && sub.endpoint.includes(`${coManager._id}`)) { const e = new Error('fcm 500'); e.statusCode = 500; throw e; }
+      calls.push(sub.endpoint);
+    };
+    const first = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(calls).toHaveLength(1); // admin only; the co-manager's send failed
+    expect(first.accountPushed).toBe(1);
+    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}:u${coManager._id}` })).toBe(0);
+    failCo = false;
+    const second = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(second.accountPushed).toBe(1);
+    expect(calls).toHaveLength(2); // only the co-manager retried; admin was not pushed twice
+    expect(calls[1]).toContain(`${coManager._id}`);
+    const third = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(third.accountPushed).toBe(0);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a user with no subscription is marked done (nothing to retry), an unsubscribed retry does not burst', async () => {
+    await licenseAlert();
+    const { calls, send } = collect();
+    const first = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(first.accountPushed).toBe(1);
+    expect(calls).toHaveLength(0);
+    const second = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(second.accountPushed).toBe(0);
   });
 
   it('ignores handled alerts and retired week-before rent reminders', async () => {

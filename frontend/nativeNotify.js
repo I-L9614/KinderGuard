@@ -117,13 +117,16 @@ export const alertToastPayload = (item, { typeName, branchName, date, money }) =
   if (item.kind === 'Rent') {
     const isSeries = ['month_before_series_end', 'week_before_series_end', 'series_end_day'].includes(item.rentTrigger);
     const isLease = ['month_before_lease_end', 'week_before_lease_end', 'lease_end_day'].includes(item.rentTrigger);
+    const isOverdue = item.rentTrigger === 'overdue_unpaid';
     const name = item.branchName || branchName(item.branchId);
     return {
-      title: isLease ? 'KinderGuard · הסכם שכירות מסתיים' : isSeries ? "KinderGuard · סדרת צ'קים מסתיימת" : (item.rentTrigger === 'day_before_due' ? 'KinderGuard · תשלום שכירות מחר' : 'KinderGuard · תשלום שכירות קרוב'),
+      title: isLease ? 'KinderGuard · הסכם שכירות מסתיים' : isSeries ? "KinderGuard · סדרת צ'קים מסתיימת" : isOverdue ? 'KinderGuard · תשלום שכירות באיחור' : (item.rentTrigger === 'day_before_due' ? 'KinderGuard · תשלום שכירות מחר' : 'KinderGuard · תשלום שכירות קרוב'),
       body: isLease
         ? `${name} · ההסכם מסתיים ב־${date(item.seriesEndDate)}`
         : isSeries
         ? `${name} · הסדרה מסתיימת ב־${date(item.seriesEndDate)}`
+        : isOverdue
+        ? `${name} · ${money(item.amount)} · מועד הפרעון ${date(item.dueDate)} עבר ולא סומן כנפרע`
         : `${name} · ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`,
       target: { id: item._id, kind: 'Rent', branchId, rentAgreementId: item.rentAgreementId, rentPaymentId: item.rentPaymentId },
     };

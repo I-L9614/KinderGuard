@@ -4,16 +4,16 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { israelToday } from '../src/utils/israelTime.js';
-import { normalizePrefs, filterByPrefs, parsePrefsUpdate, allowsItem } from '../frontend/notificationPrefs.js';
+import { normalizePrefs, filterByPrefs, parsePrefsUpdate, allowsItem, prefKeyForItem } from '../frontend/notificationPrefs.js';
 
 // Per-user choice of notifications: tasks / approvals (licenses) / rent.
 describe('notificationPrefs (pure)', () => {
   it('defaults every kind to on, and only an explicit false turns one off', () => {
-    expect(normalizePrefs(undefined)).toEqual({ tasks: true, approvals: true, rentCharge: false, rentEnd: true });
-    expect(normalizePrefs({ rentCharge: false, rentEnd: false })).toEqual({ tasks: true, approvals: true, rentCharge: false, rentEnd: false });
+    expect(normalizePrefs(undefined)).toEqual({ tasks: true, approvals: true, rentCharge: false, rentEnd: true, rentOverdue: true });
+    expect(normalizePrefs({ rentCharge: false, rentEnd: false })).toEqual({ tasks: true, approvals: true, rentCharge: false, rentEnd: false, rentOverdue: true });
   });
   it('maps each alert kind to its preference and never hides unknown kinds', () => {
-    const off = { tasks: false, approvals: false, rentCharge: false, rentEnd: false };
+    const off = { tasks: false, approvals: false, rentCharge: false, rentEnd: false, rentOverdue: false };
     expect(allowsItem(off, { kind: 'License' })).toBe(false);
     expect(allowsItem(off, { kind: 'Rent' })).toBe(false);
     for (const kind of ['Task', 'TaskReminder', 'TaskAssigned', 'TaskDone']) expect(allowsItem(off, { kind })).toBe(false);
@@ -35,6 +35,9 @@ describe('notificationPrefs (pure)', () => {
     expect(filterByPrefs(onlyEnd, [charge, end])).toEqual([end]);
     expect(filterByPrefs({ ...onlyEnd, rentCharge: true, rentEnd: false }, [charge, end])).toEqual([charge]);
     for (const t of ['month_before_series_end', 'week_before_series_end', 'series_end_day']) expect(allowsItem({ rentEnd: false }, { kind: 'Rent', rentTrigger: t })).toBe(false);
+    expect(prefKeyForItem({ kind: 'Rent', rentTrigger: 'overdue_unpaid' })).toBe('rentOverdue');
+    expect(allowsItem({ rentOverdue: false }, { kind: 'Rent', rentTrigger: 'overdue_unpaid' })).toBe(false);
+    expect(allowsItem({ rentEnd: false, rentCharge: false }, { kind: 'Rent', rentTrigger: 'overdue_unpaid' })).toBe(true);
   });
   it('validates updates: booleans for known keys only', () => {
     expect(parsePrefsUpdate({ rentCharge: false, rentEnd: false }).ok).toBe(true);
@@ -85,22 +88,22 @@ beforeEach(async () => {
 describe('notification prefs API', () => {
   it('a new user has tasks, approvals and rent-end on and rent-charge off, and /me reports them', async () => {
     const me = await request(app).get('/api/users/me').set(auth(adminToken)).expect(200);
-    expect(me.body.notificationPrefs).toEqual({ tasks: true, approvals: true, rentCharge: false, rentEnd: true });
+    expect(me.body.notificationPrefs).toEqual({ tasks: true, approvals: true, rentCharge: false, rentEnd: true, rentOverdue: true });
   });
   it('a user changes his own choice any time, any combination', async () => {
     let r = await request(app).put('/api/users/me/notification-prefs').set(auth(adminToken)).send({ tasks: false, rentCharge: false, rentEnd: false }).expect(200);
-    expect(r.body.notificationPrefs).toEqual({ tasks: false, approvals: true, rentCharge: false, rentEnd: false });
+    expect(r.body.notificationPrefs).toEqual({ tasks: false, approvals: true, rentCharge: false, rentEnd: false, rentOverdue: true });
     r = await request(app).put('/api/users/me/notification-prefs').set(auth(adminToken)).send({ rentCharge: true, rentEnd: true }).expect(200);
-    expect(r.body.notificationPrefs).toEqual({ tasks: false, approvals: true, rentCharge: true, rentEnd: true });
+    expect(r.body.notificationPrefs).toEqual({ tasks: false, approvals: true, rentCharge: true, rentEnd: true, rentOverdue: true });
     const me = await request(app).get('/api/users/me').set(auth(adminToken));
-    expect(me.body.notificationPrefs).toEqual({ tasks: false, approvals: true, rentCharge: true, rentEnd: true });
+    expect(me.body.notificationPrefs).toEqual({ tasks: false, approvals: true, rentCharge: true, rentEnd: true, rentOverdue: true });
   });
   it('rejects non-boolean values', async () => {
     await request(app).put('/api/users/me/notification-prefs').set(auth(adminToken)).send({ rentCharge: 'x', rentEnd: 'x' }).expect(400);
   });
   it('a branch user can only change his task choice', async () => {
     const r = await request(app).put('/api/users/me/notification-prefs').set(auth(mgrToken)).send({ tasks: false, rentCharge: false, rentEnd: false, approvals: false }).expect(200);
-    expect(r.body.notificationPrefs).toEqual({ tasks: false, approvals: true, rentCharge: false, rentEnd: true });
+    expect(r.body.notificationPrefs).toEqual({ tasks: false, approvals: true, rentCharge: false, rentEnd: true, rentOverdue: true });
   });
   it("one user's choice never changes another's", async () => {
     await request(app).put('/api/users/me/notification-prefs').set(auth(adminToken)).send({ approvals: false }).expect(200);

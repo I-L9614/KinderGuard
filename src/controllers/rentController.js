@@ -31,6 +31,8 @@ const DAYS = 86400000;
 // the hourly maintenance keeps the window sliding forward.
 const SCHEDULE_HORIZON_MONTHS = 12;
 const WEEK_BEFORE_DAYS = 7;
+// How far back an already-passed series/lease end still earns its end-day reminder.
+const RENT_CATCHUP_DAYS = 7;
 const MONTH_BEFORE_DAYS = 30;
 
 const validDate = (value) => value && !Number.isNaN(new Date(value).getTime());
@@ -218,10 +220,26 @@ export const generateDueRentReminders = async () => {
       { upsert: true },
     );
   }
+  // Overdue: the due date passed and the payment was never marked cleared. One
+  // reminder per payment, created on the first maintenance run after the date
+  // (there is no exact-day window to miss), resolved by the shared sweep when
+  // the payment is marked Cleared or Cancelled. Its own choice (rentOverdue).
+  const overdue = await RentPayment.find({ status: { $in: ['Pending', 'Handed'] }, dueDate: { $lt: today } });
+  for (const payment of overdue) {
+    await RentReminder.updateOne(
+      { rentPaymentId: payment._id, rentTrigger: 'overdue_unpaid' },
+      { $setOnInsert: { adminId: payment.adminId, branchId: payment.branchId, branchName: payment.branchName, rentAgreementId: payment.agreementId, rentPaymentId: payment._id, rentTrigger: 'overdue_unpaid', dueDate: payment.dueDate, amount: payment.amount, method: payment.method, status: 'Open' } },
+      { upsert: true },
+    );
+  }
   // One alert per agreement. Its end is the series end date; when none was entered, the due date of the last cheque of its series.
+  // The window reaches CATCHUP_DAYS back, so a series whose end passed while
+  // maintenance was down (server asleep, a crash) still gets its end-day
+  // reminder on the next run instead of never firing.
+  const catchupStart = new Date(today.getTime() - RENT_CATCHUP_DAYS * DAYS);
   const withSeries = await RentAgreement.find({
     status: 'Active',
-    $or: [{ 'chequeSeries.seriesEndDate': { $gte: today, $lte: inMonth } }, { 'chequeSeries.seriesEndDate': null, 'chequeSeries.depositedCount': { $gt: 0 } }],
+    $or: [{ 'chequeSeries.seriesEndDate': { $gte: catchupStart, $lte: inMonth } }, { 'chequeSeries.seriesEndDate': null, 'chequeSeries.depositedCount': { $gt: 0 } }],
   });
   const seriesEnding = [];
   for (const agreement of withSeries) {
@@ -230,7 +248,7 @@ export const generateDueRentReminders = async () => {
       const last = await RentPayment.findOne({ agreementId: agreement._id, method: 'cheque', status: { $ne: 'Cancelled' } }).sort({ dueDate: -1 }).select('dueDate');
       end = last?.dueDate || null;
     }
-    if (!end || end < today || end > inMonth) continue;
+    if (!end || end < catchupStart || end > inMonth) continue;
     seriesEnding.push({ agreement, end });
   }
   for (const { agreement, end } of seriesEnding) {
@@ -260,7 +278,9 @@ export const generateDueRentReminders = async () => {
   // The end date is stored in seriesEndDate so editing the lease end re-arms
   // the reminder under the new date (and the stale one resolves below).
   const LEASE_TRIGGERS = ['month_before_lease_end', 'week_before_lease_end', 'lease_end_day'];
-  const leaseEnding = await RentAgreement.find({ status: 'Active', endDate: { $gte: today, $lte: inMonth } });
+  // Same catch-up as the series window: an end date that passed in the last
+  // RENT_CATCHUP_DAYS still produces its end-day reminder.
+  const leaseEnding = await RentAgreement.find({ status: 'Active', endDate: { $gte: catchupStart, $lte: inMonth } });
   for (const agreement of leaseEnding) {
     const branch = await Branch.findById(agreement.branchId).select('name');
     const end = calendarDay(agreement.endDate);

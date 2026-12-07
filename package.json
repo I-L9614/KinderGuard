@@ -1,6 +1,6 @@
 {
   "name": "kinderguard",
-  "version": "0.3.39",
+  "version": "0.3.40",
   "private": true,
   "description": "KinderGuard desktop app for managing daycare branches and permit renewals.",
   "main": "electron/main.js",
@@ -29,7 +29,7 @@
     "fflate": "0.8.3",
     "helmet": "^7.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^7.7.0",
+    "mongoose": "^7.8.14",
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.1",
     "saxen": "12.0.0",

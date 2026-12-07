@@ -1164,13 +1164,16 @@ const alertCard = (item, archived = false) => {
   if (item.kind === 'Rent') {
     const isSeries = SERIES_TRIGGERS.includes(item.rentTrigger);
     const isLease = LEASE_TRIGGERS.includes(item.rentTrigger);
-    const isEnding = isSeries || isLease;
-    const title = isLease ? 'הסכם שכירות מסתיים' : isSeries ? 'סדרת צ\'קים מסתיימת' : 'תשלום שכירות קרוב';
+    const isOverdue = item.rentTrigger === 'overdue_unpaid';
+    const isEnding = isSeries || isLease || isOverdue;
+    const title = isLease ? 'הסכם שכירות מסתיים' : isSeries ? 'סדרת צ\'קים מסתיימת' : isOverdue ? 'תשלום שכירות באיחור' : 'תשלום שכירות קרוב';
     const name = esc(item.branchName || branchName(item.branchId));
     const detail = isLease
       ? `${name} · ההסכם מסתיים ב־${date(item.seriesEndDate)} - מומלץ לבדוק חידוש או סגירה`
       : isSeries
         ? `${name} · הסדרה מסתיימת ב־${date(item.seriesEndDate)} - מומלץ להנפיק סדרה חדשה`
+        : isOverdue
+        ? `${name} · ${money(item.amount)} · מועד הפרעון ${date(item.dueDate)} עבר ולא סומן כנפרע`
         : `${name} · ${money(item.amount)} · מועד פרעון ${date(item.dueDate)}`;
     return `<article class="alert-card ${isEnding ? 'urgent' : ''}"><div class="alert-marker ${isEnding ? 'warning' : 'blue'}">₪</div><div class="alert-copy"><div class="alert-heading"><strong>${title}</strong><span class="status-pill ${isEnding ? 'warning' : 'neutral'}">${isEnding ? ({ week_before_series_end: 'שבוע מראש', series_end_day: 'היום', week_before_lease_end: 'שבוע מראש', lease_end_day: 'היום' }[item.rentTrigger] || '30 יום מראש') : (item.rentTrigger === 'day_before_due' ? 'יום מראש' : 'שבוע מראש')}</span><span class="muted">${stateLabel}</span></div><p><button class="inline-link" data-alert-rent="1">${detail}</button></p></div>${archived ? '' : alertActionsHtml(item)}</article>`;
   }

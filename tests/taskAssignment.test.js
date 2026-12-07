@@ -81,8 +81,8 @@ describe('co-admin assignment (every admin can assign to anyone, including self 
       .send({ title: 'משימה לעצמי', assignees: [coId] }).expect(201);
     expect(toSelf.body.assignedTo ?? null).toBe(null);
     // The owner assignment pushed; the self-assignment is an ordinary own task (no push).
-    expect(await PushDispatch.find({ key: `task-assign:${toOwner.body._id}` })).toHaveLength(1);
-    expect(await PushDispatch.find({ key: `task-assign:${toSelf.body._id}` })).toHaveLength(0);
+    expect(await PushDispatch.find({ key: { $regex: `^task-assign:${toOwner.body._id}:` } })).toHaveLength(1);
+    expect(await PushDispatch.find({ key: { $regex: `^task-assign:${toSelf.body._id}` } })).toHaveLength(0);
   }, 30000);
 
   it('assignAll from a co-admin fans out to the owner too', async () => {
@@ -176,12 +176,12 @@ describe('completion notice and viewed marker', () => {
       .send({ title: 'לנקות את החצר', assignees: [managerId] }).expect(201);
     const id = created.body._id;
     await request(app).patch(`/api/tasks/${id}`).set('Authorization', `Bearer ${managerToken}`).send({ status: 'Done' }).expect(200);
-    const marks = await PushDispatch.find({ key: `task-done:${id}` });
+    const marks = await PushDispatch.find({ key: { $regex: `^task-done:${id}:` } });
     expect(marks).toHaveLength(1);
     // Reopen and close again: still one completion push (idempotency key).
     await request(app).patch(`/api/tasks/${id}`).set('Authorization', `Bearer ${adminToken}`).send({ status: 'To_Do' }).expect(200);
     await request(app).patch(`/api/tasks/${id}`).set('Authorization', `Bearer ${managerToken}`).send({ status: 'Done' }).expect(200);
-    expect(await PushDispatch.countDocuments({ key: `task-done:${id}` })).toBe(1);
+    expect(await PushDispatch.countDocuments({ key: { $regex: `^task-done:${id}:` } })).toBe(1);
     // The manager opened the tasks tab: the viewed timestamp is set.
     const meBefore = await request(app).get('/api/users/me').set('Authorization', `Bearer ${adminToken}`).expect(200);
     await request(app).post('/api/tasks/viewed').set('Authorization', `Bearer ${adminToken}`).expect(200);
@@ -193,6 +193,6 @@ describe('completion notice and viewed marker', () => {
   it('closing an own task sends no completion push', async () => {
     const created = await request(app).post('/api/tasks').set('Authorization', `Bearer ${managerToken}`).send({ title: 'עצמית לסגירה' }).expect(201);
     await request(app).patch(`/api/tasks/${created.body._id}`).set('Authorization', `Bearer ${managerToken}`).send({ status: 'Done' }).expect(200);
-    expect(await PushDispatch.countDocuments({ key: `task-done:${created.body._id}` })).toBe(0);
+    expect(await PushDispatch.countDocuments({ key: { $regex: `^task-done:${created.body._id}` } })).toBe(0);
   }, 30000);
 });

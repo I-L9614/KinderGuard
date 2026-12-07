@@ -72,11 +72,11 @@ const setup = (role, prefs) => {
 const badge = () => document.querySelector('[data-page="alerts"] .nav-count')?.textContent || '';
 
 describe('settings: notification choice', () => {
-  it('admin sees three switches reflecting saved choice, saves each change and the alerts badge follows', async () => {
-    setup('Admin', { tasks: true, approvals: true, rentCharge: true, rentEnd: true });
+  it('admin sees the switches reflecting saved choice, saves each change and the alerts badge follows', async () => {
+    setup('Admin', { tasks: true, approvals: true, rentCharge: true, rentEnd: true, rentOverdue: true });
     await boot('settings');
     const boxes = [...document.querySelectorAll('#notifPrefs input[data-pref]')];
-    expect(boxes.map((b) => b.dataset.pref)).toEqual(['tasks', 'approvals', 'rentCharge', 'rentEnd']);
+    expect(boxes.map((b) => b.dataset.pref)).toEqual(['tasks', 'approvals', 'rentCharge', 'rentEnd', 'rentOverdue']);
     expect(boxes.every((b) => b.checked)).toBe(true);
     expect(badge()).toBe('2');
     const rent = document.querySelector('input[data-pref="rentCharge"]');
@@ -90,13 +90,13 @@ describe('settings: notification choice', () => {
     expect(badge()).toBe('1');
   });
   it('shows a saved choice on load (none selected)', async () => {
-    setup('Admin', { tasks: false, approvals: false, rentCharge: false, rentEnd: false });
+    setup('Admin', { tasks: false, approvals: false, rentCharge: false, rentEnd: false, rentOverdue: false });
     await boot('settings');
     expect([...document.querySelectorAll('#notifPrefs input[data-pref]')].every((b) => !b.checked)).toBe(true);
     expect(badge()).toBe('');
   });
   it('a branch user gets a small settings screen with only the tasks choice', async () => {
-    setup('Manager', { tasks: true, approvals: true, rentCharge: true, rentEnd: true });
+    setup('Manager', { tasks: true, approvals: true, rentCharge: true, rentEnd: true, rentOverdue: true });
     await boot('settings');
     expect([...document.querySelectorAll('#notifPrefs input[data-pref]')].map((b) => b.dataset.pref)).toEqual(['tasks']);
   });

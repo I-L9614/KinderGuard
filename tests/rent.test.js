@@ -318,9 +318,10 @@ describe('Rent module', () => {
     const agreement = await RentAgreement.findOne({ branchId, frequency: 'monthly' });
     await generateDueRentReminders();
     const payment = await RentPayment.findOne({ agreementId: agreement._id }).sort({ dueDate: 1 });
-    // The week-before reminder stays retired. Only a payment due TOMORROW gets a day_before_due reminder (users opt in to seeing it).
+    // The week-before reminder stays retired. Per payment there are exactly two reminders:
+    // day_before_due (due tomorrow; users opt in to seeing it) and overdue_unpaid (past due, unmarked).
     expect(await RentReminder.countDocuments({ rentTrigger: 'week_before_due' })).toBe(0);
-    expect(await RentReminder.countDocuments({ rentPaymentId: { $ne: null }, rentTrigger: { $ne: 'day_before_due' } })).toBe(0);
+    expect(await RentReminder.countDocuments({ rentPaymentId: { $ne: null }, rentTrigger: { $nin: ['day_before_due', 'overdue_unpaid'] } })).toBe(0);
     await seedLegacyReminders();
     const reminder = await RentReminder.findOne({ rentPaymentId: payment._id, rentTrigger: 'week_before_due' });
     expect(reminder.status).toBe('Open');
@@ -331,6 +332,26 @@ describe('Rent module', () => {
     expect(after.status).toBe('Resolved');
     const cleared = await RentPayment.findById(payment._id);
     expect(cleared.clearedAt).not.toBeNull();
+  });
+
+  it('overdue_unpaid: one reminder per past-due unmarked payment, idempotent, resolved when cleared', async () => {
+    const res = await request(app).post('/api/rent/agreements').set(auth()).send({
+      branchId, authorityId, monthlyAmount: 7000, frequency: 'monthly', paymentMethod: 'cheque', firstDueDate: daysFromNow(-40),
+    }).expect(201);
+    await generateDueRentReminders();
+    const past = await RentPayment.find({ agreementId: res.body._id, dueDate: { $lt: israelToday() }, status: { $in: ['Pending', 'Handed'] } });
+    expect(past.length).toBeGreaterThan(0);
+    const rows = await RentReminder.find({ rentTrigger: 'overdue_unpaid', rentAgreementId: res.body._id });
+    expect(rows).toHaveLength(past.length);
+    expect(rows.every((r) => r.status === 'Open' && r.rentPaymentId)).toBe(true);
+    await generateDueRentReminders(); // idempotent: no duplicates
+    expect(await RentReminder.countDocuments({ rentTrigger: 'overdue_unpaid', rentAgreementId: res.body._id })).toBe(past.length);
+    // Future payments of the same agreement get no overdue reminder.
+    expect(await RentReminder.countDocuments({ rentTrigger: 'overdue_unpaid', rentAgreementId: res.body._id, dueDate: { $gte: israelToday() } })).toBe(0);
+    // Marking the payment cleared resolves its reminder on the next sweep.
+    await request(app).post(`/api/rent/payments/${past[0]._id}/cleared`).set(auth()).expect(200);
+    await generateDueRentReminders();
+    expect((await RentReminder.findOne({ rentTrigger: 'overdue_unpaid', rentPaymentId: past[0]._id })).status).toBe('Resolved');
   });
 
   it('enforces the cheque lifecycle: handed only for cheques, cleared only from pending/handed', async () => {

@@ -94,11 +94,11 @@ describe('no push on Shabbat', () => {
     const during = await dispatchDuePushes({ now: SHABBAT_NOON, send });
     expect(during.holidayHold).toBe(true);
     expect(calls).toHaveLength(0);
-    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}` })).toBe(0); // not consumed
+    expect(await PushDispatch.countDocuments({ key: { $regex: `^license:${notification._id}` } })).toBe(0); // not consumed
     const after = await dispatchDuePushes({ now: AFTER_HAVDALAH, send });
     expect(after.accountPushed).toBe(1);
     expect(calls).toHaveLength(1);
-    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}` })).toBe(1);
+    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}:u${admin._id}` })).toBe(1);
     const again = await dispatchDuePushes({ now: AFTER_HAVDALAH, send });
     expect(again.accountPushed).toBe(0);
     expect(calls).toHaveLength(1);
@@ -184,6 +184,6 @@ describe('yom tov (Israel calendar, Hebrew-date based)', () => {
     const after = await dispatchDuePushes({ now: new Date('2026-09-22T10:00:00Z'), send }); // tuesday noon
     expect(after.accountPushed).toBe(1);
     expect(calls).toHaveLength(1);
-    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}` })).toBe(1);
+    expect(await PushDispatch.countDocuments({ key: `license:${notification._id}:u${admin._id}` })).toBe(1);
   });
 });

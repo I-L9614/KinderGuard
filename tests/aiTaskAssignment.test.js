@@ -98,7 +98,7 @@ describe('AI assignment over the API', () => {
     const tasks = await Task.find({ title: 'לקנות חלב', adminId: u._id });
     expect(tasks).toHaveLength(1);
     expect(String(tasks[0].assignedTo)).toBe(String(dana._id));
-    expect(await PushDispatch.countDocuments({ key: `task-assign:${tasks[0]._id}` })).toBe(1);
+    expect(await PushDispatch.countDocuments({ key: `task-assign:${tasks[0]._id}:u${dana._id}` })).toBe(1);
     expect(r.status).toBe(200);
   }, 30000);
 
@@ -115,7 +115,7 @@ describe('AI assignment over the API', () => {
     expect(assigned).toEqual(new Set([String(m1._id), String(m2._id)]));
     expect(tasks.filter((x) => !x.assignedTo)).toHaveLength(1); // the admin's own copy
     for (const task of tasks.filter((x) => x.assignedTo)) {
-      expect(await PushDispatch.countDocuments({ key: `task-assign:${task._id}` })).toBe(1);
+      expect(await PushDispatch.countDocuments({ key: `task-assign:${task._id}:u${task.assignedTo}` })).toBe(1);
     }
   }, 30000);
 

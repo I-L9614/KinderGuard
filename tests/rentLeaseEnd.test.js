@@ -108,6 +108,25 @@ describe('Lease end date and cheque series are independent', () => {
   });
 });
 
+describe('Reminder catch-up after downtime', () => {
+  it('a series end that passed up to 7 days ago still gets its end-day reminder', async () => {
+    const res = await mk({ chequeSeries: { depositedCount: 2, seriesEndDate: daysFromNow(-3) } }).expect(201);
+    await generateDueRentReminders();
+    const rows = await RentReminder.find({ rentAgreementId: res.body._id, rentTrigger: { $in: ['month_before_series_end', 'week_before_series_end', 'series_end_day'] } });
+    expect(rows.map((r) => r.rentTrigger)).toEqual(['series_end_day']);
+    expect(rows[0].status).toBe('Open');
+  });
+
+  it('a lease end that passed 3 days ago gets its end-day reminder; 10 days ago does not', async () => {
+    const recent = await mk({ endDate: daysFromNow(-3) }).expect(201);
+    const older = await mk({ endDate: daysFromNow(-10) }).expect(201);
+    await generateDueRentReminders();
+    const a = await RentReminder.find({ rentAgreementId: recent.body._id, rentTrigger: { $in: ['month_before_lease_end', 'week_before_lease_end', 'lease_end_day'] } });
+    expect(a.map((r) => r.rentTrigger)).toEqual(['lease_end_day']);
+    expect(await RentReminder.countDocuments({ rentAgreementId: older.body._id, rentTrigger: { $in: ['month_before_lease_end', 'week_before_lease_end', 'lease_end_day'] } })).toBe(0);
+  });
+});
+
 describe('Auto-handover for existing series, with per-payment override', () => {
   it('the sweep flips pending rows inside an existing series window, and a reverted payment stays pending', async () => {
     const res = await mk({}).expect(201);

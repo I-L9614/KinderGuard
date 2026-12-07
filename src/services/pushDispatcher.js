@@ -31,20 +31,30 @@ const TASKS_URL = '/?page=tasks';
 // the dispatcher flushes it after the holiday ends. Dedupe still marks
 // immediately, so a retried event never double-sends.
 export const pushTaskEvent = async (key, userIds, payload, send, now = new Date()) => {
-  const done = await alreadyDispatched([key]);
-  if (done.has(key)) return { pushed: 0 };
   // Only users who chose to receive task notifications are pushed.
   const optedIn = await User.find({ _id: { $in: userIds } }).select('_id notificationPrefs');
   const ids = optedIn.filter((u) => normalizePrefs(u.notificationPrefs).tasks).map((u) => String(u._id));
   if (!ids.length) { await markDispatched([key], 'task'); return { pushed: 0 }; }
+  // Dedupe is per recipient ('<key>:u<userId>'): a user whose send failed is
+  // retried on the next event/dispatch without re-pushing the users who got it.
+  // The bare legacy key (pre per-user dedupe) still counts as done for everyone.
+  const perUser = new Map(ids.map((uid) => [uid, `${key}:u${uid}`]));
+  const done = await alreadyDispatched([key, ...perUser.values()]);
+  const todo = ids.filter((uid) => !done.has(key) && !done.has(perUser.get(uid)));
+  if (!todo.length) return { pushed: 0 };
   if (isPushBlocked(now)) {
-    await PushHold.updateOne({ key }, { $setOnInsert: { key, userIds: ids, payload } }, { upsert: true });
-    await markDispatched([key], 'task');
-    return { pushed: 0, held: ids.length };
+    await PushHold.updateOne({ key }, { $setOnInsert: { key, userIds: todo, payload } }, { upsert: true });
+    await markDispatched(todo.map((uid) => perUser.get(uid)), 'task');
+    return { pushed: 0, held: todo.length };
   }
-  await pushToUsers(ids, payload, send);
-  await markDispatched([key], 'task');
-  return { pushed: ids.length };
+  let pushed = 0;
+  for (const uid of todo) {
+    const r = await pushToUsers([uid], payload, send);
+    // Nothing to retry when the user has no subscription; a real send that
+    // failed everywhere (sent 0 of N) stays unmarked so the next sweep retries.
+    if (r.sent > 0 || r.attempted === 0) { await markDispatched([perUser.get(uid)], 'task'); pushed += 1; }
+  }
+  return { pushed };
 };
 
 const alreadyDispatched = async (keys) => {
@@ -89,31 +99,49 @@ const dispatchAccountAlerts = async (now, send) => {
     byAdmin.get(id).push(x);
   }
 
+  // Dedupe is per alert AND per recipient ('<key>:u<userId>'): if one admin's
+  // send fails everywhere, only his copy is retried on the next sweep - the
+  // others are not pushed twice. Bare keys written before per-user dedupe
+  // still count as done for the whole audience.
   let pushed = 0;
   for (const [adminId, group] of byAdmin) {
     const audience = await adminAudience(adminId);
     if (!audience.length) continue;
+    let anyDispatched = false;
     for (const user of audience) {
       // Each user is pushed only the kinds he chose (approvals / rent).
       const mine = group.filter((x) => filterByPrefs(user.notificationPrefs, [x.item]).length);
-      if (!mine.length) continue;
+      // Kinds he switched off count as handled for him, so switching a kind
+      // back on later never bursts old alerts (same rule as task reminders).
+      const notMine = group.filter((x) => !mine.includes(x));
+      if (notMine.length) await markDispatched(notMine.map((x) => `${x.key}:u${user._id}`), 'account');
+      const keys = new Map(mine.map((x) => [x.key, `${x.key}:u${user._id}`]));
+      const done = await alreadyDispatched([...mine.map((x) => x.key), ...keys.values()]);
+      const todoForUser = mine.filter((x) => !done.has(x.key) && !done.has(keys.get(x.key)));
+      if (!todoForUser.length) continue;
       // Several new alerts at once (typical on the first run after enabling
       // push) collapse into one summary instead of a burst of banners.
       // The tag is per TOPIC, not per item: the phone replaces the previous
       // notification of the same topic instead of stacking them, and the app
       // clears a topic's tray entry when its screen is opened.
       let payload;
-      if (mine.length === 1) {
-        const p = alertToastPayload(mine[0].item, HELPERS);
-        payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: mine[0].item.kind === 'Rent' ? 'topic:rent' : 'topic:licenses' };
+      if (todoForUser.length === 1) {
+        const p = alertToastPayload(todoForUser[0].item, HELPERS);
+        payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: todoForUser[0].item.kind === 'Rent' ? 'topic:rent' : 'topic:licenses' };
       } else {
-        const p = summaryToastPayload(mine.length);
+        const p = summaryToastPayload(todoForUser.length);
         payload = { title: p.title, body: p.body, url: ALERTS_URL, tag: 'topic:alerts' };
       }
-      await pushToUsers([user._id], payload, send);
+      const r = await pushToUsers([user._id], payload, send);
+      // Mark delivered users (and users with no subscription - nothing to
+      // retry for them). A send that failed everywhere stays unmarked so the
+      // next sweep retries this user only.
+      if (r.sent > 0 || r.attempted === 0) {
+        await markDispatched(todoForUser.map((x) => keys.get(x.key)), 'account');
+        anyDispatched = true;
+      }
     }
-    await markDispatched(group.map((x) => x.key), 'account');
-    pushed += group.length;
+    if (anyDispatched) pushed += group.length;
   }
   return { pushed };
 };
@@ -147,10 +175,14 @@ const dispatchTaskAlerts = async (now, send) => {
     }
     for (const item of fresh) {
       const p = alertToastPayload(item, HELPERS);
-      await pushToUsers([userId], { title: p.title, body: p.body, url: TASKS_URL, tag: 'topic:tasks' }, send);
-      pushed += 1;
+      const r = await pushToUsers([userId], { title: p.title, body: p.body, url: TASKS_URL, tag: 'topic:tasks' }, send);
+      // Mark only a send that went through (or a user with no subscription):
+      // a fully failed send stays fresh so the next sweep retries it.
+      if (r.sent > 0 || r.attempted === 0) {
+        await markDispatched([`task:${item._id}:${userId}`], 'task');
+        pushed += 1;
+      }
     }
-    await markDispatched(fresh.map((item) => `task:${item._id}:${userId}`), 'task');
   }
   return { pushed };
 };
@@ -164,9 +196,15 @@ export const dispatchDuePushes = async ({ now = new Date(), send } = {}) => {
   const held = await PushHold.find().sort({ createdAt: 1 });
   let heldFlushed = 0;
   for (const hold of held) {
-    await pushToUsers(hold.userIds, hold.payload, send);
-    await PushHold.deleteOne({ _id: hold._id });
-    heldFlushed += hold.userIds.length;
+    // A user whose resend failed everywhere stays in the hold for the next
+    // sweep; users without a subscription or with a successful send drop out.
+    const remaining = [];
+    for (const uid of hold.userIds) {
+      const r = await pushToUsers([uid], hold.payload, send);
+      if (r.sent > 0 || r.attempted === 0) heldFlushed += 1; else remaining.push(uid);
+    }
+    if (remaining.length) await PushHold.updateOne({ _id: hold._id }, { $set: { userIds: remaining } });
+    else await PushHold.deleteOne({ _id: hold._id });
   }
   const account = await dispatchAccountAlerts(now, send);
   const tasks = await dispatchTaskAlerts(now, send);
