@@ -198,6 +198,7 @@ const openLicenseFile = async (licenseId) => {
 
 const renderAuth = () => {
   removeMobileNav();
+  removeNavDrawer();
   headerActions.innerHTML = '';
   app.innerHTML = `<section class="auth-layout"><div class="auth-intro"><div class="eyebrow">ניהול אישורים למעונות יום</div><h2>כל הסניפים.<br>כל האישורים.<br><span>בלי לפספס חידוש.</span></h2><p>מקום אחד לעקוב אחרי אישורים, מועדי פקיעה ומשימות חידוש.</p><div class="auth-decoration"><span>✓</span><span>30 יום</span><span>7 ימים</span><span>יום הפקיעה</span></div></div><div class="panel auth-panel"><h3 class="auth-title">התחברות</h3><form id="authForm"><label>שם או דוא״ל<input name="identifier" type="text" autocomplete="username" required></label><label>סיסמה<input name="password" type="password" autocomplete="current-password" minlength="8" required></label><button class="primary full" type="submit">התחברות</button><p id="authHint" class="muted">התחברו עם השם שלכם כפי שהוא מופיע במערכת, או עם כתובת הדוא״ל.</p><button type="button" id="forgotLink" class="text-button">שכחתי סיסמה</button></form></div></section>`;
   document.getElementById('forgotLink').onclick = () => renderForgot();
@@ -223,6 +224,7 @@ const renderAuth = () => {
 
 const renderForgot = () => {
   removeMobileNav();
+  removeNavDrawer();
   headerActions.innerHTML = '';
   app.innerHTML = `<section class="auth-layout"><div class="auth-intro"><div class="eyebrow">ניהול אישורים למעונות יום</div><h2>כל הסניפים.<br>כל האישורים.<br><span>בלי לפספס חידוש.</span></h2><p>מקום אחד לעקוב אחרי אישורים, מועדי פקיעה ומשימות חידוש.</p><div class="auth-decoration"><span>✓</span><span>30 יום</span><span>7 ימים</span><span>יום הפקיעה</span></div></div><div class="panel auth-panel"><h3 class="auth-title">איפוס סיסמה</h3><form id="forgotForm"><label>שם או דוא״ל<input name="identifier" type="text" autocomplete="username" required></label><button class="primary full" type="submit">שליחת קישור איפוס</button><p id="forgotHint" class="muted">הקישור נשלח לכתובת הדוא״ל שמקושרת לחשבון ותקף ל־30 דקות.</p><p id="forgotSpam" class="forgot-spam" hidden><strong>לא מצאתם את המייל?</strong> בדקו גם בתיקיית הספאם או דואר הזבל.</p></form><button type="button" id="backToLogin" class="text-button">חזרה להתחברות</button></div></section>`;
   document.getElementById('backToLogin').onclick = () => renderAuth();
@@ -238,6 +240,7 @@ const renderForgot = () => {
 
 const renderReset = (token) => {
   removeMobileNav();
+  removeNavDrawer();
   headerActions.innerHTML = '';
   app.innerHTML = `<section class="auth-layout"><div class="auth-intro"><div class="eyebrow">ניהול אישורים למעונות יום</div><h2>כל הסניפים.<br>כל האישורים.<br><span>בלי לפספס חידוש.</span></h2><p>מקום אחד לעקוב אחרי אישורים, מועדי פקיעה ומשימות חידוש.</p><div class="auth-decoration"><span>✓</span><span>30 יום</span><span>7 ימים</span><span>יום הפקיעה</span></div></div><div class="panel auth-panel"><h3 class="auth-title">בחירת סיסמה חדשה</h3><form id="resetForm"><label>סיסמה חדשה<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><label>אימות סיסמה<input name="confirm" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary full" type="submit">עדכון הסיסמה</button><p class="muted">הסיסמה חייבת להכיל לפחות 8 תווים.</p></form><button type="button" id="resetToLogin" class="text-button">חזרה להתחברות</button></div></section>`;
   document.getElementById('resetToLogin').onclick = () => { history.replaceState(null, '', location.pathname + location.search); renderAuth(); };
@@ -402,12 +405,40 @@ const unseenTaskCompletions = () => state.user?.role === 'Admin' && myPrefs().ta
   ? state.tasks.filter((task) => task.status === 'Done' && task.assignedTo && String(task.createdBy?._id || task.createdBy) === meId() && new Date(task.completedAt || 0) > new Date(state.user.lastTasksViewedAt || 0)).length
   : 0;
 const currentAlerts = () => (state.user?.role === 'Manager' ? (myPrefs().tasks ? dueTaskAlerts().map((t) => ({ _id: `task-${t._id}`, kind: 'Task', status: 'Open' })) : []) : filterByPrefs(state.user?.notificationPrefs, state.alerts).filter((a) => ['Open', 'In_Progress'].includes(a.status)));
-const renderHeader = () => {
-  const navItem = (page, label, icon, count, dot) => `<button data-page="${page}" class="${state.page === page ? 'selected' : ''}"${state.page === page ? ' aria-current="page"' : ''}><svg class="nav-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${count ? `<b class="nav-count" aria-label="${count} ממתינים">${count}</b>` : ''}${dot ? `<b class="nav-dot" aria-label="${dot} משימות הושלמו על ידי הצוות">${dot}</b>` : ''}</button>`;
+const navItem = (page, label, icon, count, dot) => `<button data-page="${page}" class="${state.page === page ? 'selected' : ''}"${state.page === page ? ' aria-current="page"' : ''}><svg class="nav-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${count ? `<b class="nav-count" aria-label="${count} ממתינים">${count}</b>` : ''}${dot ? `<b class="nav-dot" aria-label="${dot} משימות הושלמו על ידי הצוות">${dot}</b>` : ''}</button>`;
+// Side drawer navigation (approved mockup): replaces the top nav above 620px -
+// phones keep the bottom tab bar. Opens from the top-bar button, closes with the
+// same button, the X, or any click outside; a red dot marks open alerts.
+let navDrawerOpen = false;
+const setNavDrawer = (open) => {
+  navDrawerOpen = open;
+  document.getElementById('nav-drawer')?.classList.toggle('open', open);
+  document.getElementById('nav-drawer-backdrop')?.classList.toggle('open', open);
+  document.getElementById('drawerBtn')?.setAttribute('aria-expanded', String(open));
+};
+const removeNavDrawer = () => { document.getElementById('nav-drawer')?.remove(); document.getElementById('nav-drawer-backdrop')?.remove(); };
+const renderNavDrawer = () => {
+  removeNavDrawer();
   const isAdminUser = state.user.role === 'Admin';
   const openTasks = state.tasks.filter((task) => task.status !== 'Done').length;
-  headerActions.innerHTML = `<nav class="nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks, unseenTaskCompletions())}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${!isAdminUser ? navItem('settings', 'הגדרות', NAV_ICONS.settings) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('misc', 'תשלומים שונים', NAV_ICONS.misc)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="refreshData" title="רענון נתונים" aria-label="רענון נתונים"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
-  headerActions.querySelectorAll('[data-page]').forEach((button) => button.onclick = () => { state.page = button.dataset.page; state.branchId = null; render(); });
+  const backdrop = document.createElement('div');
+  backdrop.id = 'nav-drawer-backdrop';
+  backdrop.onclick = () => setNavDrawer(false);
+  const drawer = document.createElement('div');
+  drawer.id = 'nav-drawer';
+  drawer.setAttribute('role', 'dialog');
+  drawer.setAttribute('aria-label', 'ניווט ראשי');
+  drawer.innerHTML = `<div class="drawer-head"><span>ניווט</span><button class="icon-button" id="drawerClose" aria-label="סגירת תפריט"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><nav class="drawer-nav" aria-label="ניווט ראשי">${navItem('branches', 'הסניפים שלי', NAV_ICONS.branches)}${navItem('alerts', 'התראות', NAV_ICONS.alerts, currentAlerts().length)}${navItem('tasks', 'משימות', NAV_ICONS.tasks, openTasks, unseenTaskCompletions())}${state.user.aiEnabled ? navItem('ai', 'עוזר AI', NAV_ICONS.ai) : ''}${!isAdminUser ? navItem('settings', 'הגדרות', NAV_ICONS.settings) : ''}${isAdminUser ? `${navItem('rent', 'שכירות', NAV_ICONS.rent)}${navItem('misc', 'תשלומים שונים', NAV_ICONS.misc)}${navItem('report', 'דוחות', NAV_ICONS.report)}${navItem('settings', 'הגדרות וצוות', NAV_ICONS.settings)}` : ''}</nav>`;
+  document.body.append(backdrop, drawer);
+  drawer.querySelector('#drawerClose').onclick = () => setNavDrawer(false);
+  drawer.querySelectorAll('[data-page]').forEach((button) => button.onclick = () => { setNavDrawer(false); state.page = button.dataset.page; state.branchId = null; render(); window.scrollTo(0, 0); });
+  if (navDrawerOpen) setNavDrawer(true);
+};
+const renderHeader = () => {
+    const isAdminUser = state.user.role === 'Admin';
+  headerActions.innerHTML = `<button class="icon-button drawer-btn" id="drawerBtn" title="תפריט" aria-label="פתיחת תפריט" aria-expanded="${navDrawerOpen}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>${currentAlerts().length ? '<span class="drawer-dot" aria-label="יש התראות ממתינות"></span>' : ''}</button><div class="user-menu"><span class="user-avatar">${esc(state.user.name.slice(0, 1))}</span><span class="user-name">${esc(state.user.name)}<small>${isAdminUser ? 'מנהל חשבון' : 'משתמש'}</small></span><button class="icon-button" id="refreshData" title="רענון נתונים" aria-label="רענון נתונים"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button><button class="icon-button" id="logout" title="התנתקות" aria-label="התנתקות"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></button></div>`;
+  document.getElementById('drawerBtn').onclick = () => setNavDrawer(!navDrawerOpen);
+  renderNavDrawer();
   document.getElementById('refreshData').onclick = () => refreshDataFromHeader();
   document.getElementById('logout').onclick = async () => { if (authTransition) return; authTransition = true; try { if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להתנתק שוב בעוד רגע.', 'danger'); return; } sessionGen++; renewing = null; try { await api('/api/auth/logout', shellKind() ? { method: 'POST', body: JSON.stringify({ shell: shellKind(), refreshToken: storedShellRefresh() }) } : { method: 'POST' }); } catch {} endSession(); renderAuth(); } finally { authTransition = false; } };
   renderMobileNav();

@@ -56,7 +56,7 @@ describe('header refresh button', () => {
     form.elements.title.value = 'משימה באמצע כתיבה';
     document.getElementById('refreshData').click(); await flush();
     expect(meCalls()).toBe(2);
-    expect(document.querySelector('.nav button.selected')?.dataset.page).toBe('tasks');
+    expect(document.querySelector('#nav-drawer [data-page].selected')?.dataset.page).toBe('tasks');
     const openForm = document.getElementById('taskForm');
     expect(openForm).toBeTruthy();
     expect(openForm.elements.title.value).toBe('משימה באמצע כתיבה');
