@@ -130,4 +130,72 @@ describe('Refresh token reuse detection', () => {
     });
     await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${expiredRaw}`]).expect(401);
   });
+
+  it('marks nuke victims so a device re-presenting its dead copy gets a plain 401 without another family revocation', async () => {
+    const admin = await mongoose.connection.db.collection('users').findOne({ email: /reuse-/ });
+    const userId = admin._id;
+    const makeToken = async (raw, extra = {}) => RefreshToken.create({
+      jti: crypto.randomBytes(12).toString('hex'),
+      tokenHash: crypto.createHash('sha256').update(raw).digest('hex'),
+      user: userId,
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      ...extra,
+    });
+
+    // A logged-out token (revoked, no replacement, no reason, past grace)
+    // replayed still nukes the account; the live session is the victim.
+    const rawA = 'loggedout-' + crypto.randomBytes(24).toString('hex');
+    const rawB = 'victim-' + crypto.randomBytes(24).toString('hex');
+    const docA = await makeToken(rawA, { revoked: true });
+    await RefreshToken.updateOne({ _id: docA._id }, { $set: { updatedAt: new Date(Date.now() - 60000) } }, { timestamps: false });
+    await makeToken(rawB);
+    await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawA}`]).expect(401);
+    expect(await activeCount(userId)).toBe(0);
+
+    // The victim carries the 'nuke' mark.
+    const victimB = await RefreshToken.findOne({ tokenHash: crypto.createHash('sha256').update(rawB).digest('hex') });
+    expect(victimB.revoked).toBe(true);
+    expect(victimB.revokedReason).toBe('nuke');
+
+    // The user signs in again on one device; then another device wakes holding
+    // its dead copy (backdated past grace): plain 401, and the fresh session LIVES.
+    const rawC = 'fresh-' + crypto.randomBytes(24).toString('hex');
+    await makeToken(rawC);
+    await RefreshToken.updateOne({ _id: victimB._id }, { $set: { updatedAt: new Date(Date.now() - 60000) } }, { timestamps: false });
+    await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawB}`]).expect(401);
+    expect(await activeCount(userId)).toBe(1);
+    await request(app).post('/api/auth/refresh').set('Cookie', [`refreshToken=${rawC}`]).expect(200);
+  });
+
+  it('a live cookie beats a revoked shell-body token: the session refreshes and nothing else is revoked', async () => {
+    const admin = await mongoose.connection.db.collection('users').findOne({ email: /reuse-/ });
+    const userId = admin._id;
+
+    const rawLive = 'live-' + crypto.randomBytes(24).toString('hex');
+    const rawDead = 'dead-' + crypto.randomBytes(24).toString('hex');
+    await RefreshToken.create({
+      jti: crypto.randomBytes(12).toString('hex'),
+      tokenHash: crypto.createHash('sha256').update(rawLive).digest('hex'),
+      user: userId,
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
+    const docDead = await RefreshToken.create({
+      jti: crypto.randomBytes(12).toString('hex'),
+      tokenHash: crypto.createHash('sha256').update(rawDead).digest('hex'),
+      user: userId,
+      revoked: true,
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
+    await RefreshToken.updateOne({ _id: docDead._id }, { $set: { updatedAt: new Date(Date.now() - 60000) } }, { timestamps: false });
+
+    // Shell request: stale body copy first, live cookie second. Before the fix
+    // the body copy won and nuked the account; now the live cookie serves.
+    const before = await activeCount(userId);
+    const res = await request(app).post('/api/auth/refresh')
+      .set('Cookie', [`refreshToken=${rawLive}`])
+      .send({ shell: 'android', refreshToken: rawDead })
+      .expect(200);
+    expect(res.body.token).toBeTruthy();
+    expect(await activeCount(userId)).toBe(before);
+  });
 });

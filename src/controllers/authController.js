@@ -75,12 +75,19 @@ export const refreshToken = async (req, res) => {
     return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
   }
   // Hash lookup first; the plaintext fallback keeps sessions issued before the hashing change valid until they age out.
-  // The first presented token the server knows wins: a dead local copy no longer hides a good cookie (or the other way round).
-  let incoming = candidates[0]; let tokenDoc = null;
+  // A LIVE presented token always wins over a revoked one: a stale shell copy or
+  // stale cookie must never reach the revoked-token paths below (they can end
+  // every session of the account) while the same request carries a live session.
+  // Only when nothing live was presented do we take the first known revoked
+  // candidate, to tell a race / missed rotation / replay apart.
+  let incoming = candidates[0]; let tokenDoc = null; let deadDoc = null; let deadIncoming = '';
   for (const c of candidates) {
     const d = await RefreshToken.findOne({ tokenHash: hashToken(c) }) || await RefreshToken.findOne({ token: c });
-    if (d && d.expiresAt >= new Date()) { incoming = c; tokenDoc = d; break; }
+    if (!d || d.expiresAt < new Date()) continue;
+    if (!d.revoked) { incoming = c; tokenDoc = d; break; }
+    if (!deadDoc) { deadDoc = d; deadIncoming = c; }
   }
+  if (!tokenDoc && deadDoc) { tokenDoc = deadDoc; incoming = deadIncoming; }
   if (!tokenDoc) {
     logger.info('refresh rejected: token unknown to the server or expired');
     return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
@@ -99,8 +106,8 @@ export const refreshToken = async (req, res) => {
     // account owner for his own devices (production showed hundreds of dead
     // sessions from exactly this). Rotate forward instead: retire the live
     // replacement and hand the presenter a fresh token. Tokens revoked WITHOUT
-    // a replacement (logout, manual revocation, a previous nuke) keep the
-    // strict theft response below.
+    // a replacement and without a server-side reason (logout, manual
+    // revocation) keep the strict theft response below.
     if (tokenDoc.replacedByToken) {
       // Follow the replacement chain to the live head: a client that missed several rotations still holds a legitimate token.
       let head = null; let nextHash = tokenDoc.replacedByToken; let steps = 0;
@@ -129,26 +136,35 @@ export const refreshToken = async (req, res) => {
         return res.json(out);
       }
       // Out of bounds (too many replacements, too old, or the chain is broken): refuse, and retire only this token's own chain.
+      // The retired head is marked 'nuke' too: the device still holding it is a
+      // legitimate one that missed the retirement, and its next refresh must get
+      // a plain 401, not trigger an account-wide revocation.
       let live = 0; let h = tokenDoc.replacedByToken;
       for (let i = 0; h && i < 50; i += 1) {
         const n = await RefreshToken.findOne({ tokenHash: h });
         if (!n) break;
-        if (!n.revoked) { n.revoked = true; await n.save(); live += 1; break; }
+        if (!n.revoked) { n.revoked = true; n.revokedReason = 'nuke'; await n.save(); live += 1; break; }
         h = n.replacedByToken;
       }
       logger.warn(`refresh: stale token outside the recovery bounds for user ${tokenDoc.user} (steps=${steps}, withinWindow=${withinWindow}); chain revoked (${live} live), other sessions untouched`);
       return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
     }
-    if (tokenDoc.revokedReason === 'eviction') {
-      // Retired by the session cap on an old device: just refuse; the other
-      // sessions are untouched and the device simply signs in again.
-      logger.info(`refresh: evicted token presented for user ${tokenDoc.user}, refusing without revoking other sessions`);
+    if (tokenDoc.revokedReason === 'eviction' || tokenDoc.revokedReason === 'nuke') {
+      // Retired by the session cap on an old device, or already killed by an
+      // earlier replay response: just refuse; the other sessions stay
+      // untouched. A nuke victim presented again must NOT nuke again - every
+      // device logged out by the first nuke still holds its dead copy, and
+      // treating those copies as fresh replays loops the account through a
+      // logout on every app open (production, Dec 10).
+      logger.info(`refresh: ${tokenDoc.revokedReason} token presented for user ${tokenDoc.user}, refusing without revoking other sessions`);
       return res.status(401).json({ message: 'פג תוקף החיבור. התחברו שוב.' });
     }
     const revokedForMs = Date.now() - new Date(tokenDoc.updatedAt).getTime();
     if (revokedForMs > REUSE_GRACE_MS) {
       logger.warn(`refresh replay past grace for user ${tokenDoc.user}: revoking all sessions`);
-      await RefreshToken.updateMany({ user: tokenDoc.user, revoked: false }, { revoked: true });
+      // Victims are marked 'nuke' so a device re-presenting its dead copy later
+      // gets a plain 401 instead of triggering another account-wide revocation.
+      await RefreshToken.updateMany({ user: tokenDoc.user, revoked: false }, { revoked: true, revokedReason: 'nuke' });
     } else {
       logger.info(`refresh of just-rotated token within grace window for user ${tokenDoc.user}`);
     }

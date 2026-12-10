@@ -17,8 +17,10 @@ const RefreshTokenSchema = new mongoose.Schema({
   revokedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   // 'eviction' marks tokens retired only by the active-session cap. Presenting
   // one is an old device coming back, not a theft replay, so it must never
-  // trigger the revoke-everything response.
-  revokedReason: { type: String, enum: ['eviction'], required: false },
+  // trigger the revoke-everything response. 'nuke' marks tokens the replay
+  // response (or a chain retirement) already killed: re-presenting one gets a
+  // plain 401, never another account-wide revocation.
+  revokedReason: { type: String, enum: ['eviction', 'nuke'], required: false },
   expiresAt: { type: Date, required: true },
 }, { timestamps: true });
 
