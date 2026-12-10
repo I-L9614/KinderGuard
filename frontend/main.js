@@ -37,8 +37,14 @@ const staleError = () => { const e = new Error('הסשן הוחלף'); e.stale =
 // without a copy every cold start forces a new login. Browser clients never
 // store it - their token stays inside the httpOnly cookie.
 const SHELL_REFRESH_KEY = 'kg_shell_refresh';
+// The shell kind is remembered once detected: a page opened from a notification
+// link has no ?shell=android in its URL, but it still runs inside the same app
+// shell and must keep using the shell's own refresh-token copy, or the phone
+// falls back to the unreliable cookie jar alone and asks for a fresh login.
+const SHELL_KIND_KEY = 'kg_shell_kind';
+const storedShellKind = () => { try { return localStorage.getItem(SHELL_KIND_KEY) || ''; } catch { return ''; } };
 // The Android app and the desktop app keep their own copy of the refresh token (cookies alone were being lost on close).
-const shellKind = () => (androidShell ? 'android' : (typeof window !== 'undefined' && window.electronAPI ? 'desktop' : null));
+const shellKind = () => (androidShell ? 'android' : (typeof window !== 'undefined' && window.electronAPI ? 'desktop' : (storedShellKind() || null)));
 const storedShellRefresh = () => { try { return localStorage.getItem(SHELL_REFRESH_KEY) || ''; } catch { return ''; } };
 const saveShellRefresh = (t) => { try { if (t) localStorage.setItem(SHELL_REFRESH_KEY, t); } catch { /* storage full/blocked */ } };
 const clearShellRefresh = () => { try { localStorage.removeItem(SHELL_REFRESH_KEY); } catch { /* ignore */ } };
@@ -2118,6 +2124,7 @@ const startPage = new URLSearchParams(location.search).get('page');
 if (['branches', 'alerts', 'tasks', 'rent', 'report', 'settings', 'ai'].includes(startPage)) state.page = startPage;
 const androidShell = androidShellInfo(location.search);
 if (androidShell) {
+  try { localStorage.setItem(SHELL_KIND_KEY, 'android'); } catch { /* storage full/blocked */ }
   fetch('android-shell.json').then((r) => (r.ok ? r.json() : null)).then((latest) => {
     if (latest && shellUpdateAvailable(androidShell.version, Number(latest.version)) && latest.url) showShellUpdate(latest.url);
   }).catch(() => {});
