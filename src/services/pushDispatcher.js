@@ -12,7 +12,9 @@ import { popupWindowOpen, dueTaskAlertItems, alertToastPayload, summaryToastPayl
 // Phone push dispatcher. Mirrors the desktop toast policy (nativeNotify.js):
 // - day-based license/rent alerts fire only from 11:00 Israel time;
 // - timed task reminders fire at their exact minute;
-// - every alert is pushed once (PushDispatch dedupe), never in a burst.
+// - every alert is pushed once (PushDispatch dedupe), never in a burst;
+// - while day-based alerts stay open, one summary push per day re-reminds
+//   (the desktop toasts daily; the phone's per-alert push is once-ever).
 // Runs on a 15-minute interval from server.js; safe to call any time.
 
 const date = (value) => (value ? new Date(value).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' }) : '—');
@@ -34,7 +36,7 @@ export const pushTaskEvent = async (key, userIds, payload, send, now = new Date(
   // Only users who chose to receive task notifications are pushed.
   const optedIn = await User.find({ _id: { $in: userIds } }).select('_id notificationPrefs');
   const ids = optedIn.filter((u) => normalizePrefs(u.notificationPrefs).tasks).map((u) => String(u._id));
-  if (!ids.length) { await markDispatched([key], 'task'); return { pushed: 0 }; }
+  if (!ids.length) { await markDispatched([key], 'task', now); return { pushed: 0 }; }
   // Dedupe is per recipient ('<key>:u<userId>'): a user whose send failed is
   // retried on the next event/dispatch without re-pushing the users who got it.
   // The bare legacy key (pre per-user dedupe) still counts as done for everyone.
@@ -44,7 +46,7 @@ export const pushTaskEvent = async (key, userIds, payload, send, now = new Date(
   if (!todo.length) return { pushed: 0 };
   if (isPushBlocked(now)) {
     await PushHold.updateOne({ key }, { $setOnInsert: { key, userIds: todo, payload } }, { upsert: true });
-    await markDispatched(todo.map((uid) => perUser.get(uid)), 'task');
+    await markDispatched(todo.map((uid) => perUser.get(uid)), 'task', now);
     return { pushed: 0, held: todo.length };
   }
   let pushed = 0;
@@ -52,7 +54,7 @@ export const pushTaskEvent = async (key, userIds, payload, send, now = new Date(
     const r = await pushToUsers([uid], payload, send);
     // Nothing to retry when the user has no subscription; a real send that
     // failed everywhere (sent 0 of N) stays unmarked so the next sweep retries.
-    if (r.sent > 0 || r.attempted === 0) { await markDispatched([perUser.get(uid)], 'task'); pushed += 1; }
+    if (r.sent > 0 || r.attempted === 0) { await markDispatched([perUser.get(uid)], 'task', now); pushed += 1; }
   }
   return { pushed };
 };
@@ -63,9 +65,12 @@ const alreadyDispatched = async (keys) => {
   return new Set(rows.map((row) => row.key));
 };
 
-const markDispatched = async (keys, kind) => {
+// `at` defaults to wall-clock now; the dispatcher passes its sweep time so the
+// record always reflects the logical dispatch moment (tests run the sweep
+// against a fixed clock).
+const markDispatched = async (keys, kind, at = new Date()) => {
   for (const key of keys) {
-    await PushDispatch.updateOne({ key }, { $setOnInsert: { key, kind, sentAt: new Date() } }, { upsert: true });
+    await PushDispatch.updateOne({ key }, { $setOnInsert: { key, kind, sentAt: at } }, { upsert: true });
   }
 };
 
@@ -114,7 +119,7 @@ const dispatchAccountAlerts = async (now, send) => {
       // Kinds he switched off count as handled for him, so switching a kind
       // back on later never bursts old alerts (same rule as task reminders).
       const notMine = group.filter((x) => !mine.includes(x));
-      if (notMine.length) await markDispatched(notMine.map((x) => `${x.key}:u${user._id}`), 'account');
+      if (notMine.length) await markDispatched(notMine.map((x) => `${x.key}:u${user._id}`), 'account', now);
       const keys = new Map(mine.map((x) => [x.key, `${x.key}:u${user._id}`]));
       const done = await alreadyDispatched([...mine.map((x) => x.key), ...keys.values()]);
       const todoForUser = mine.filter((x) => !done.has(x.key) && !done.has(keys.get(x.key)));
@@ -137,7 +142,7 @@ const dispatchAccountAlerts = async (now, send) => {
       // retry for them). A send that failed everywhere stays unmarked so the
       // next sweep retries this user only.
       if (r.sent > 0 || r.attempted === 0) {
-        await markDispatched(todoForUser.map((x) => keys.get(x.key)), 'account');
+        await markDispatched(todoForUser.map((x) => keys.get(x.key)), 'account', now);
         anyDispatched = true;
       }
     }
@@ -170,7 +175,7 @@ const dispatchTaskAlerts = async (now, send) => {
     const fresh = allowed.filter((item, i) => !done.has(keys[i]));
     if (!tasksOptedIn.has(userId)) {
       // Opted out: nothing is pushed, but the reminders count as handled so turning tasks back on never bursts old ones.
-      await markDispatched(fresh.map((item) => `task:${item._id}:${userId}`), 'task');
+      await markDispatched(fresh.map((item) => `task:${item._id}:${userId}`), 'task', now);
       continue;
     }
     for (const item of fresh) {
@@ -179,9 +184,54 @@ const dispatchTaskAlerts = async (now, send) => {
       // Mark only a send that went through (or a user with no subscription):
       // a fully failed send stays fresh so the next sweep retries it.
       if (r.sent > 0 || r.attempted === 0) {
-        await markDispatched([`task:${item._id}:${userId}`], 'task');
+        await markDispatched([`task:${item._id}:${userId}`], 'task', now);
         pushed += 1;
       }
+    }
+  }
+  return { pushed };
+};
+
+// Daily re-reminder: while day-based alerts stay open, each account user gets
+// ONE summary push per day (from 11:00 Israel, same gate as the desktop's
+// daily toast). Skipped on days he already got a fresh alert push - that push
+// is today's reminder. Dedupe key is per user per Israel day, so a failed send
+// retries on the next sweep of the same day without double-pushing anyone.
+const dispatchDailySummary = async (now, send) => {
+  if (!popupWindowOpen(now)) return { pushed: 0 };
+  const [licenses, rents] = await Promise.all([
+    Notification.find({ status: 'Open' }).populate('branchId', 'name').populate({ path: 'licenseId', populate: { path: 'licenseTypeId', select: 'name' } }),
+    RentReminder.find({ status: 'Open', rentTrigger: { $ne: 'week_before_due' } }),
+  ]);
+  const items = [
+    ...licenses.map((item) => ({ item: { ...item.toObject(), kind: 'License' }, key: `license:${item._id}`, adminId: item.adminId })),
+    ...rents.map((item) => ({ item: { ...item.toObject(), kind: 'Rent' }, key: `rent:${item._id}`, adminId: item.adminId })),
+  ];
+  if (!items.length) return { pushed: 0 };
+  const todayStr = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+  const byAdmin = new Map();
+  for (const x of items) {
+    const id = String(x.adminId);
+    if (!byAdmin.has(id)) byAdmin.set(id, []);
+    byAdmin.get(id).push(x);
+  }
+  let pushed = 0;
+  for (const [adminId, group] of byAdmin) {
+    const audience = await adminAudience(adminId);
+    if (!audience.length) continue;
+    for (const user of audience) {
+      // Only the kinds he chose count: a user who switched every open kind off
+      // is not reminded (same rule as the per-alert pushes).
+      const mine = group.filter((x) => filterByPrefs(user.notificationPrefs, [x.item]).length);
+      if (!mine.length) continue;
+      const dailyKey = `daily-summary:u${user._id}:${todayStr}`;
+      const rows = await PushDispatch.find({ key: { $in: [dailyKey, ...mine.map((x) => `${x.key}:u${user._id}`)] } }).select('key sentAt');
+      if (rows.some((r) => r.key === dailyKey)) continue;
+      const pushedToday = rows.some((r) => r.key !== dailyKey && r.sentAt && new Date(r.sentAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }) === todayStr);
+      if (pushedToday) continue;
+      const p = summaryToastPayload(mine.length);
+      const r = await pushToUsers([user._id], { title: p.title, body: p.body, url: ALERTS_URL, tag: 'topic:alerts' }, send);
+      if (r.sent > 0 || r.attempted === 0) { await markDispatched([dailyKey], 'account', now); pushed += 1; }
     }
   }
   return { pushed };
@@ -208,5 +258,6 @@ export const dispatchDuePushes = async ({ now = new Date(), send } = {}) => {
   }
   const account = await dispatchAccountAlerts(now, send);
   const tasks = await dispatchTaskAlerts(now, send);
-  return { accountPushed: account.pushed, taskPushed: tasks.pushed, heldFlushed };
+  const daily = await dispatchDailySummary(now, send);
+  return { accountPushed: account.pushed, taskPushed: tasks.pushed, dailyPushed: daily.pushed, heldFlushed };
 };

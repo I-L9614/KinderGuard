@@ -154,6 +154,75 @@ describe('dispatchDuePushes - account alerts (license/rent)', () => {
   });
 });
 
+describe('dispatchDuePushes - daily summary while alerts stay open', () => {
+  // A one-admin account keeps the counts unambiguous.
+  beforeEach(async () => { await User.deleteOne({ _id: coManager._id }); });
+
+  // Seeds the per-alert push as already sent yesterday (Israel time).
+  const pushedYesterday = async (key, user) => PushDispatch.create({
+    key: `${key}:u${user._id}`, kind: 'account',
+    sentAt: new Date(AFTER_11.getTime() - 24 * 60 * 60 * 1000),
+  });
+
+  it('re-reminds with ONE summary push per day while an alert stays open', async () => {
+    await subscribe(admin, 1);
+    const notification = await licenseAlert();
+    await pushedYesterday(`license:${notification._id}`, admin);
+    const { calls, send } = collect();
+    const first = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(first.accountPushed).toBe(0); // nothing fresh
+    expect(first.dailyPushed).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].payload.body).toContain('ממתינה לטיפול');
+    expect(calls[0].payload.tag).toBe('topic:alerts');
+    expect(calls[0].payload.url).toBe('/?page=alerts');
+    // Same day, next sweep: no second summary.
+    const second = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(second.dailyPushed).toBe(0);
+    expect(calls).toHaveLength(1);
+    // Next day: reminded again while the alert is still open.
+    const tomorrow = new Date(AFTER_11.getTime() + 24 * 60 * 60 * 1000);
+    const third = await dispatchDuePushes({ now: tomorrow, send });
+    expect(third.dailyPushed).toBe(1);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('sends no separate summary on the day the fresh alert push went out', async () => {
+    await subscribe(admin, 1);
+    await licenseAlert();
+    const { calls, send } = collect();
+    const result = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(result.accountPushed).toBe(1); // the fresh per-alert push
+    expect(result.dailyPushed).toBe(0);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('respects notification preferences: a user who switched the kind off is not re-reminded', async () => {
+    await User.updateOne({ _id: admin._id }, { $set: { notificationPrefs: { approvals: false } } });
+    await subscribe(admin, 1);
+    const notification = await licenseAlert();
+    await pushedYesterday(`license:${notification._id}`, admin);
+    const { calls, send } = collect();
+    const result = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(result.dailyPushed).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('holds the daily summary before 11:00 and when nothing is open', async () => {
+    await subscribe(admin, 1);
+    const notification = await licenseAlert();
+    await pushedYesterday(`license:${notification._id}`, admin);
+    const { calls, send } = collect();
+    const before = await dispatchDuePushes({ now: BEFORE_11, send });
+    expect(before.dailyPushed).toBe(0);
+    expect(calls).toHaveLength(0);
+    await Notification.updateOne({ _id: notification._id }, { $set: { status: 'Resolved' } });
+    const resolved = await dispatchDuePushes({ now: AFTER_11, send });
+    expect(resolved.dailyPushed).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe('dispatchDuePushes - task reminders (personal)', () => {
   const timedTask = (creator, over = {}) => Task.create({
     adminId: admin._id,
