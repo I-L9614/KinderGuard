@@ -29,6 +29,7 @@ export const createMongoLedger = ({ budgetUsd, dailyCallLimit, enforceBudget = t
         calls: { $cond: [sameDay, { $add: ['$calls', 1] }, 1] },
         day: today,
       } }],
+      { updatePipeline: true },
     );
     if (updated) {
       const reservationId = randomUUID();

@@ -951,7 +951,7 @@ export const markPaymentCleared = async (req, res) => {
   const updated = await RentPayment.findOneAndUpdate(
     { _id: payment._id, status: { $in: ['Pending', 'Handed'] } },
     [{ $set: { status: 'Cleared', clearedAt, paidAt: { $ifNull: ['$paidAt', clearedAt] } } }],
-    { new: true },
+    { new: true, updatePipeline: true },
   );
   if (!updated) return res.status(409).json({ message: 'התשלום השתנה בינתיים. רעננו ונסו שוב.' });
   await generateDueRentReminders(); // resolves this payment's week-before reminder
@@ -1079,6 +1079,7 @@ const propagateGroupState = async (group) => {
     await RentPayment.updateMany(
       { groupId: group._id, status: { $in: ['Pending', 'Handed'] } },
       [{ $set: { status: 'Cleared', clearedAt: group.clearedAt, paidAt: { $ifNull: ['$paidAt', group.clearedAt] } } }],
+      { updatePipeline: true },
     );
   } else if (group.status === 'Pending') {
     await RentPayment.updateMany(

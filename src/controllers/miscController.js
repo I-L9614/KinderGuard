@@ -206,7 +206,7 @@ export const markPaymentCleared = async (req, res) => {
   const updated = await MiscPayment.findOneAndUpdate(
     { _id: payment._id, status: { $in: ['Pending', 'Handed'] } },
     [{ $set: { status: 'Cleared', clearedAt, paidAt: { $ifNull: ['$paidAt', clearedAt] } } }],
-    { new: true },
+    { new: true, updatePipeline: true },
   );
   if (!updated) return res.status(409).json({ message: 'התשלום השתנה בינתיים. רעננו ונסו שוב.' });
   res.json(updated);

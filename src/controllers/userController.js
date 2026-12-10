@@ -60,7 +60,7 @@ const recordFailedLogin = async (email, now) => {
         },
       },
     ],
-    { upsert: true }
+    { upsert: true, updatePipeline: true }
   );
 };
 
