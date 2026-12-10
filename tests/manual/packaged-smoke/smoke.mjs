@@ -188,6 +188,15 @@ try {
     if (r.result?.exceptionDetails) fail('in-window step failed: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300));
     return r.result?.result?.value;
   };
+  // The window exists before main.js has painted the auth form (slower boots,
+  // e.g. a fresh dependency's first connect, lose this race): wait for the form
+  // before driving it.
+  let formReady = false;
+  for (let i = 0; i < 20 && !formReady; i++) {
+    await sleep(1000);
+    formReady = await evalJs('return !!document.querySelector("input[name=\\"identifier\\"]")');
+  }
+  if (!formReady) fail('login form never rendered in the packaged window');
   await evalJs(`
     const seed = await fetch('/api/users/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'בדיקת עשן', email: 'smoke-admin@test.local', password: 'smoke-pass-123' }) });
     if (!seed.ok) throw new Error('seed admin failed: ' + seed.status);
