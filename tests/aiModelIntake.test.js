@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import express from 'express';
@@ -27,13 +28,13 @@ beforeAll(async () => {
 afterAll(async () => { await mongoose.disconnect(); if (mongoServer) await mongoServer.stop(); });
 
 const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(60, 7)]);
-const up = (route, t, consent = true, name = 'a.pdf', type = 'application/pdf', extra = {}) => { let r = request(app).post(`/api/ai/${route}/file-propose`).set('Authorization', `Bearer ${t}`); if (consent) r = r.field('consentExternal', 'true'); for (const [k, v] of Object.entries(extra)) r = r.field(k, v); return r.attach('file', PDF, { filename: name, contentType: type }); };
+const up = (route, t, consent = true, name = 'a.pdf', type = 'application/pdf', extra = {}) => { let r = request(app).post(`/api/ai/${route}/file-propose`).set('Authorization', `Bearer ${t}`); if (consent) r = r.field('consentExternal', 'true').field('externalFileSha256', createHash('sha256').update(PDF).digest('hex')); for (const [k, v] of Object.entries(extra)) r = r.field(k, v); return r.attach('file', PDF, { filename: name, contentType: type }); };
 
 describe('PDF/image intake for tasks, team and licenses (consent-gated, rows validated like Excel rows)', () => {
-  it('no consent flag is needed: the PDF is read right away on all three routes', async () => {
+  it('no consent means the provider never reads the PDF', async () => {
     const { t } = await mk(); ask.mockClear();
-    for (const r of ['tasks', 'team', 'licenses']) { const x = await up(r, t, false); expect(x.status).not.toBe(400); }
-    expect(ask).toHaveBeenCalledTimes(3);
+    for (const r of ['tasks', 'team', 'licenses']) { const x = await up(r, t, false); expect(x.status).toBe(403); }
+    expect(ask).not.toHaveBeenCalled();
   });
   it('answer with a prose sentence after the fenced JSON is still read (real-run defect), and asks for the larger output bound', async () => {
     const { u, t } = await mk(); await Branch.create({ adminId: u._id, name: 'גן שקד' }); ask.mockClear();
@@ -77,7 +78,7 @@ describe('PDF/image intake for tasks, team and licenses (consent-gated, rows val
     await License.create({ branchId: b1._id, licenseTypeId: lt._id, issueDate: new Date('2026-01-01'), expiryDate: new Date('2027-01-01'), createdBy: u._id });
     ask.mockResolvedValueOnce({ text: JSON.stringify({ rows: [{ branch: 'גן א', type: 'רישיון עסק', issueDate: '2026-02-01', expiryDate: '2027-02-01' }, { branch: 'גן ב', type: 'רישיון עסק', issueDate: '2026-02-01', expiryDate: '2027-02-01' }] }), costUsd: 0 });
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(80, 1)]);
-    const r = (await request(app).post('/api/ai/licenses/file-propose').set('Authorization', `Bearer ${t}`).field('consentExternal', 'true').attach('file', png, { filename: 'a.png', contentType: 'image/png' }).expect(200)).body;
+    const r = (await request(app).post('/api/ai/licenses/file-propose').set('Authorization', `Bearer ${t}`).field('consentExternal', 'true').field('externalFileSha256', createHash('sha256').update(png).digest('hex')).attach('file', png, { filename: 'a.png', contentType: 'image/png' }).expect(200)).body;
     expect(r.source).toBe('model'); expect(r.actions).toHaveLength(1); expect(r.actions[0].branchId).toBe(String(b2._id)); expect(ask.mock.calls.at(-1)[0].content[0].type).toBe('image');
     expect(await License.countDocuments({ branchId: b2._id })).toBe(0);
   });

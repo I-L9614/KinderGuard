@@ -1,3 +1,4 @@
+import { historicalReadOnly, historicalWritesReady } from '../ai/historicalReadiness.js';
 import crypto from 'crypto';
 import { issueStepUpGrant } from '../utils/stepUp.js';
 import RefreshToken from '../models/RefreshToken.js';
@@ -219,6 +220,10 @@ export const refreshToken = async (req, res) => {
 const STEPUP_MAX_FAILURES = parseInt(process.env.STEPUP_MAX_FAILURES || '5', 10);
 export const stepUp = async (req, res) => {
   const { password, action, scope } = req.body;
+  if (action === 'ai:history') {
+    if (req.user.role !== 'Admin' || !req.user.aiEnabled) return res.status(403).json({ message: 'אין הרשאה לפעולה זו.' });
+    if (!(await historicalWritesReady())) return historicalReadOnly(res);
+  }
   const failures = await StepUpFail.countDocuments({ userId: req.user._id });
   if (failures >= STEPUP_MAX_FAILURES) {
     return res.status(429).json({ message: 'יותר מדי ניסיונות. המתינו כמה דקות ונסו שוב.' });

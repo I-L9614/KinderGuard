@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import express from 'express';
@@ -45,7 +46,7 @@ describe('parseBranchCsv / matchRows (pure)', () => {
   });
 });
 describe('POST /api/ai/branches/file-propose', () => {
-  const up = (t, buf, name, type = 'text/csv', consent = true) => { const r = request(app).post('/api/ai/branches/file-propose').set('Authorization', `Bearer ${t}`); if (consent) r.field('consentExternal', 'true'); return r.attach('file', buf, { filename: name, contentType: type }); };
+  const up = (t, buf, name, type = 'text/csv', consent = true) => { const r = request(app).post('/api/ai/branches/file-propose').set('Authorization', `Bearer ${t}`); if (consent) r.field('consentExternal', 'true').field('externalFileSha256', createHash('sha256').update(buf).digest('hex')); return r.attach('file', buf, { filename: name, contentType: type }); };
   const conf = (t, id, body = {}) => request(app).post(`/api/ai/proposals/${id}/confirm`).set('Authorization', `Bearer ${t}`).send(body);
   it('CSV: no model call; per-branch cards with before/after; unknown name reported and never created; each confirmed alone; stale refused', async () => {
     const { u, t } = await mk({ aiEnabled: true });
@@ -114,7 +115,7 @@ describe('POST /api/ai/branches/file-propose', () => {
   it('PDF/image needs explicit consent before anything is sent; without it there is no model call', async () => {
     const { u, t } = await mk({ aiEnabled: true }); await Branch.create({ adminId: u._id, name: 'גן תאנה', phone: '1' });
     ask.mockClear();
-    await up(t, PDF, 'a.pdf', 'application/pdf', false).expect(200); expect(ask).toHaveBeenCalled(); ask.mockClear();
+    await up(t, PDF, 'a.pdf', 'application/pdf', false).expect(403); expect(ask).not.toHaveBeenCalled();
     await up(t, csv('שם,טלפון\nגן תאנה,2'), 'a.csv', 'text/csv', false).expect(200); expect(ask).not.toHaveBeenCalled();
   });
   it('conflicting rows for one branch block that branch (no card, no write); identical rows merge; a near-name row that may mean an exact-row branch is held', async () => {

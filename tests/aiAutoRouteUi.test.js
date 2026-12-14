@@ -3,12 +3,15 @@
 // shows a friendly error when the server refuses.
 import { describe, it, expect, vi } from 'vitest';
 
+let conversationTasks = [];
 let me; let askImpl; let routeAnswer = 'chat'; const calls = [];
 const stub = (url, options) => {
   const p = String(url).split('?')[0];
   if (p === '/api/auth/refresh') return { token: `h.${btoa(JSON.stringify({ id: me?._id })).replace(/=+$/, '')}.s` };
   if (p === '/api/users/me') return me;
   if (['/api/branches', '/api/licenses', '/api/notifications', '/api/tasks', '/api/license-types', '/api/users'].includes(p)) return [];
+  if (p === '/api/ai/tasks/conversation') return { source: 'tasks', tasks: conversationTasks };
+  if (p === '/api/ai/tasks/referenced-proposal') { const request = JSON.parse(options.body); calls.push(['ref', request]); return { branches: [], actions: [{ type: 'close_task', taskId: request.id, currentTitle: conversationTasks.find(x => x.id === request.id)?.title, currentStatus: 'To_Do', proposalId: 'fixture' }] }; }
   if (p === '/api/ai/ask') return askImpl(options);
   if (p === '/api/ai/agreements/propose') { calls.push(['agr', options.body]); return { summary: '', actions: [{ type: 'update_agreement', domain: 'agreement', proposalId: 'pa1', sensitive: true, agreementId: 'a1', branchName: 'מרכז שפירא', authorityName: 'מ.א שפיר', version: 'v', effect: { beforeFrequency: 'monthly', afterFrequency: 'monthly', before: 2000, after: 20000 }, current: { monthlyAmount: 2000, frequency: 'monthly', paymentMethod: 'cheque', firstDueDate: '2026-01-01' }, changes: { monthlyAmount: 20000 } }], branches: [] }; }
   if (p === '/api/ai/route') { calls.push(['route', options.body]); return { mode: routeAnswer }; }
@@ -30,6 +33,32 @@ const boot = async (user) => {
 
 describe('AI automatic routing (one chat, no mode switch)', () => {
   const sendText = async (t) => { document.querySelector('#aiForm textarea').value = t; document.getElementById('aiForm').dispatchEvent(new Event('submit', { cancelable: true })); await flush(); };
+  it('asks which task when the reference is ambiguous, then binds the selected row to the proposal', async () => {
+    calls.length = 0; conversationTasks = [{id:'x1',title:'בדיקת מים',status:'To_Do',version:'v1'},{id:'x2',title:'בדיקת גז',status:'To_Do',version:'v2'}];
+    await boot({_id:'u1',name:'א',role:'Manager',aiEnabled:true});
+    document.querySelector('[data-page="ai"]').click(); await flush();
+    await sendText('מה נשאר לי לעשות?');
+    expect(document.getElementById('aiLog').textContent).toContain('בדיקת מים');
+    expect(document.querySelector('[data-task-conv-source]')).not.toBeNull();
+    await sendText('תסגור את זה');
+    expect(calls).toEqual([]);
+    const choices = [...document.querySelectorAll('[data-task-conv-pick]')]; expect(choices).toHaveLength(2);
+    choices[1].click(); await flush();
+    expect(calls).toEqual([['ref',{id:'x2',version:'v2',action:'close'}]]);
+    expect(document.querySelector('[data-confirm]')).not.toBeNull();
+    expect(global.fetch.mock.calls.some(([url])=> url.includes('/confirm') || url === '/api/ai/ask')).toBe(false);
+  });
+  it('a role-aware explanation links to Tasks, and an ordinal after a new topic requests clarification', async () => {
+    calls.length = 0; conversationTasks = [{id:'x1',title:'בדיקת מים',status:'To_Do',version:'v1'}];
+    await boot({_id:'u1',name:'א',role:'Admin',aiEnabled:true});
+    document.querySelector('[data-page="ai"]').click(); await flush();
+    await sendText('מה נשאר לי לעשות?'); await sendText('מי יכול להקצות משימות?');
+    expect(document.getElementById('aiLog').textContent).toContain('להקצות אותה למשתמשים בחשבון');
+    expect([...document.querySelectorAll('[data-task-conv-source]')].at(-1).textContent).toContain('פתיחת מסך משימות');
+    await sendText('תסגור את הראשונה');
+    expect(calls).toEqual([]);
+    expect(document.getElementById('aiLog').textContent).toContain('בחרו משימה לפי השם שלה');
+  });
   it('a rent amount request shows the approval card inline in the same chat, without touching the mode', async () => {
     askImpl = () => ({ text: 'x' }); calls.length = 0;
     await boot({ _id: 'u1', name: 'א', role: 'Admin', aiEnabled: true });

@@ -38,6 +38,6 @@ describe('POST /api/ai/team/file-propose', () => {
     const m = await User.create({ name: 'mg', email: `m-${Math.random().toString(36).slice(2)}@e.com`, password: 'Password123', role: 'Manager', adminId: u._id, aiEnabled: true });
     await up(jwt.sign({ id: m._id }, process.env.JWT_SECRET, { algorithm: 'HS256' }), Buffer.from('שם,אימייל\nx,x@e.com', 'utf8'), 'u.csv').expect(403);
     await up((await mk({ aiEnabled: false })).t, Buffer.from('שם,אימייל\nx,x@e.com', 'utf8'), 'u.csv').expect(403);
-    ask.mockClear(); for (const n of ['a.pdf', 'a.xls']) await up(t, Buffer.from('%PDF-1.4\n'), n).expect(400); expect(ask).not.toHaveBeenCalled();
+    ask.mockClear(); await up(t, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(60, 1)]), 'a.pdf').expect(403); await up(t, Buffer.from('%PDF-1.4\n'), 'a.xls').expect(400); expect(ask).not.toHaveBeenCalled();
   });
 });

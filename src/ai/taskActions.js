@@ -6,7 +6,7 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import Task from '../models/Task.js';
 import Branch from '../models/Branch.js';
 import AiProposal from '../models/AiProposal.js';
-import { ownedTasksFilter } from '../utils/taskScope.js';
+import { ownedTasksFilter, visibleTasksFilter } from '../utils/taskScope.js';
 import { pushTaskEvent } from '../services/pushDispatcher.js';
 import User from '../models/User.js';
 import { requireStepUp, refundStepUpGrant } from '../utils/stepUp.js';
@@ -26,6 +26,7 @@ import logger from '../utils/logger.js';
 import { requireAiAccess } from './aiAccess.js';
 import { verifyChoiceDetail } from './candidateDetails.js';
 import { normName } from '../utils/normName.js';
+import { israelToday, DAY_MS } from '../utils/israelTime.js';
 
 // Allowlisted actions only. The server hands the model the caller's OWN open tasks
 // and the branches the caller may use (nothing else), the model proposes, and this
@@ -202,7 +203,7 @@ const execute = async (user, adminId, doc, extra = {}) => {
   const isTaskCreator = String(task.createdBy) === String(user._id);
   const isTaskAssignee = task.assignedTo && String(task.assignedTo) === String(user._id);
   if (!isTaskCreator && !(isTaskAssignee && a.type === 'close_task')) throw fail(403, 'רק מי שפתח את המשימה יכול לעדכן אותה.');
-  if (task.title !== a.currentTitle || task.status !== a.currentStatus) throw fail(409, 'המשימה השתנתה מאז ההצעה. בקשו הצעה חדשה.');
+  if (task.title !== a.currentTitle || task.status !== a.currentStatus || (a.taskVersion && task.updatedAt?.toISOString() !== a.taskVersion)) throw fail(409, 'המשימה השתנתה מאז ההצעה. בקשו הצעה חדשה.');
   if (a.type === 'delete_task') { await Task.deleteOne({ _id: task._id }); return { taskId: String(task._id), deleted: true }; }
   const wasDone = task.status === 'Done';
   if (a.type === 'close_task') { task.status = 'Done'; task.completedAt = new Date(); }
@@ -213,7 +214,12 @@ const execute = async (user, adminId, doc, extra = {}) => {
     if (a.dueTime) task.dueTime = a.dueTime;
     if (key(task.dueDate, task.dueTime) !== before) task.dueSetAt = new Date();
   } }
-  await task.save();
+  if (a.taskVersion) {
+    const filter = { _id: task._id, adminId, updatedAt: new Date(a.taskVersion), status: a.currentStatus, title: a.currentTitle, createdBy: task.createdBy, assignedTo: task.assignedTo };
+    const fields = a.type === 'close_task' ? ['status', 'completedAt'] : ['title', 'notes', 'dueDate', 'dueTime', 'dueSetAt'];
+    const result = await Task.updateOne(filter, { $set: Object.fromEntries(fields.map((k) => [k, task[k]])) });
+    if (result.matchedCount !== 1) throw fail(409, 'המשימה השתנתה מאז ההצעה. בקשו הצעה חדשה.');
+  } else await task.save();
   if (!wasDone && task.status === 'Done' && task.assignedTo && String(task.createdBy) !== String(task.assignedTo)) {
     await pushTaskEvent(`task-done:${task._id}`, [task.createdBy], {
       title: 'משימה הושלמה',
@@ -227,6 +233,36 @@ const execute = async (user, adminId, doc, extra = {}) => {
 
 export const createTaskActionsRouter = ({ client }) => {
   const router = express.Router();
+  router.get('/tasks/conversation', asyncHandler(protect), requireAiAccess, asyncHandler(async (req, res) => {
+    const filter = { adminId: getAdminId(req.user), ...visibleTasksFilter(req.user._id), status: { $ne: 'Done' } };
+    const rows = await Task.find(filter).sort({ dueDate: 1, createdAt: -1, _id: 1 }).limit(21).select('title dueDate dueTime status createdBy assignedTo updatedAt').lean();
+    const self = String(req.user._id);
+    return res.json({ source: 'tasks', truncated: rows.length > 20, tasks: rows.slice(0, 20).map((r) => ({ id: String(r._id), title: r.title, dueDate: r.dueDate?.toISOString().slice(0, 10) || '', dueTime: r.dueTime, status: r.status, version: r.updatedAt?.toISOString(), canEdit: String(r.createdBy) === self, canClose: String(r.createdBy) === self || String(r.assignedTo) === self })) });
+  }));
+  router.post('/tasks/referenced-proposal', asyncHandler(protect), requireAiAccess, asyncHandler(async (req, res) => {
+    const { id, version, action, date, time, relative } = req.body || {};
+    if (typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id) || typeof version !== 'string' || !['close', 'update'].includes(action)) return res.status(400).json({ message: 'בחרו משימה ופעולה מהרשימה.' });
+    const adminId = getAdminId(req.user); const self = String(req.user._id);
+    const current = await Task.findOne({ _id: id, adminId, ...visibleTasksFilter(req.user._id) }).select('title status dueDate dueTime createdBy assignedTo updatedAt').lean();
+    if (!current) return res.status(404).json({ message: 'המשימה לא נמצאה ברשימה שלכם.' });
+    if (action === 'update' && String(current.createdBy) !== self) return res.status(403).json({ message: 'רק מי שפתח את המשימה יכול לערוך אותה. אם המשימה הוקצתה לכם, אפשר לסמן הושלמה.' });
+    if (current.status === 'Done' || current.updatedAt?.toISOString() !== version) return res.status(409).json({ message: 'המשימה השתנתה מאז שהוצגה. בקשו שוב את רשימת המשימות לפני שינוי.' });
+    const proposal = { type: action === 'close' ? 'close_task' : 'update_task', taskId: id, currentTitle: current.title, currentStatus: current.status, taskVersion: version };
+    if (action === 'close') proposal.status = 'Done';
+    else {
+      if ((date && !validIsoDay(date)) || (time && (typeof time !== 'string' || !/^\d{1,2}:\d{2}$/.test(time))) || (relative && !['today', 'tomorrow'].includes(relative)) || (date && relative)) return res.status(400).json({ message: 'ציינו תאריך יעד ושעה תקינים.' });
+      const dueDate = relative ? new Date(+israelToday() + (relative === 'tomorrow' ? DAY_MS : 0)).toISOString().slice(0, 10) : date;
+      const dueTime = time ? time.padStart(5, '0') : '';
+      const day = dueDate || current.dueDate?.toISOString().slice(0, 10);
+      if (time && (!okTime(dueTime) || !day || israelWallInstant(day, dueTime).status === 'gap')) return res.status(400).json({ message: 'נדרש תאריך יעד ושעת יעד תקינה בשעון ישראל.' });
+      if (!dueDate && !dueTime) return res.status(400).json({ message: 'ציינו מה לשנות בתאריך או בשעת היעד.' });
+      if (dueDate) proposal.dueDate = dueDate;
+      if (dueTime || (current.dueTime && dueDate && israelWallInstant(dueDate, current.dueTime).status !== 'gap')) proposal.dueTime = dueTime || current.dueTime;
+      else if (dueDate && current.dueTime) return res.status(400).json({ message: 'שעת היעד הקיימת לא תקינה בתאריך החדש. ציינו שעה אחרת.' });
+    }
+    const doc = await AiProposal.create({ userId: req.user._id, adminId, action: proposal, expiresAt: new Date(Date.now() + PROPOSAL_TTL_MS) });
+    return res.json({ actions: [{ ...proposal, proposalId: String(doc._id) }], branches: [], source: 'tasks' });
+  }));
   router.post('/tasks/propose', asyncHandler(protect), requireAiAccess,
     [body('prompt').isString().trim().isLength({ min: 1, max: 2000 }), handleValidation],
     asyncHandler(async (req, res) => {

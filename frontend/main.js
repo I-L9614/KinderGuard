@@ -1,3 +1,5 @@
+import { taskConversation } from './taskConversation.js';
+import { historicalScope } from './historicalScope.js';
 import { computeCompleteness, expiryAllClear } from './completeness.js';
 import { collapseList, collapseLabel, resetCollapsed, LIST_LIMITS } from './collapsibleList.js';
 import { renderLicenseCard, installApprovalMenus } from './licenseCards.js';
@@ -48,7 +50,7 @@ const shellKind = () => (androidShell ? 'android' : (typeof window !== 'undefine
 const storedShellRefresh = () => { try { return localStorage.getItem(SHELL_REFRESH_KEY) || ''; } catch { return ''; } };
 const saveShellRefresh = (t) => { try { if (t) localStorage.setItem(SHELL_REFRESH_KEY, t); } catch { /* storage full/blocked */ } };
 const clearShellRefresh = () => { try { localStorage.removeItem(SHELL_REFRESH_KEY); } catch { /* ignore */ } };
-const endSession = () => { sessionGen++; renewing = null; state.user = null; state.token = null; clearShellRefresh(); };
+const endSession = () => { sessionGen++; aiChat.length = 0; aiRouteFile = null; aiRouteRun = null; aiMode = 'chat'; aiReturnToChatAfterUpload = false; renewing = null; state.user = null; state.token = null; clearShellRefresh(); };
 // One refresh at a time, shared by the 10-minute timer, loadApp, the online event and the 401 recovery in api():
 // refresh tokens rotate, so two overlapping refreshes must never race.
 let renewing = null;
@@ -216,7 +218,7 @@ const renderAuth = () => {
       authTransition = true;
       let result;
       try {
-        sessionGen++; state.user = null; state.token = null; // new session: older work is now stale
+        sessionGen++; aiChat.length = 0; aiRouteFile = null; aiRouteRun = null; aiMode = 'chat'; aiReturnToChatAfterUpload = false; state.user = null; state.token = null; // new session: older work is now stale
         if (!(await settleRefresh())) { toast('פעולה קודמת עדיין מסתיימת. נסו להיכנס שוב בעוד רגע.', 'danger'); return; }
         renewing = null;
         result = await api(endpoint, { method: 'POST', body: JSON.stringify({ identifier: form.get('identifier'), password: form.get('password'), ...(shellKind() ? { shell: shellKind() } : {}) }) });
@@ -495,7 +497,7 @@ const autoCollapse = (root, prefix) => root.querySelectorAll('.history-list, .li
 // Visible only to users with aiEnabled; the server enforces the same rule.
 // The assistant does not see system data or read documents yet; the page says so.
 const aiChat = [];
-let aiMode = 'chat'; let aiPreferAgreement = '';
+let aiMode = 'chat'; let aiReturnToChatAfterUpload = false; let aiPreferAgreement = '';
 const TASK_STATUS_HE = { To_Do: 'לביצוע', In_Progress: 'בטיפול', Done: 'הושלם' };
 const MISC_LABEL = { misc_create_payment: 'רישום תשלום חדש', misc_mark_handed: 'סימון צ׳ק כנמסר', misc_mark_cleared: 'סימון תשלום כנפרע', misc_revert_payment: 'ביטול סימון תשלום', misc_cancel_payment: 'ביטול רישום תשלום' };
 const RENT_LABEL = { rent_edit_payment: 'עריכת תשלום ממתין', rent_mark_handed: 'סימון צ׳ק כנמסר', rent_mark_cleared: 'סימון תשלום כנפרע', rent_revert_payment: 'ביטול סימון תשלום' };
@@ -557,13 +559,14 @@ const fileReviewHtml = (fr) => { if (!fr || (!(fr.merged || []).length && !(fr.o
   return `<div class="ai-review" id="aiFileReview"><strong>שינויים בקובץ לפי בחירתכם בבדיקה המקדימה</strong>${(fr.merged || []).map((m) => `<div>שורות ${m.keep} ו-${m.drop} אוחדו לשורה אחת (כפילות)${m.cols.length ? `: ${m.cols.map((c) => `${esc(c.header)}: ${esc(c.value)} (${src[c.source]} ${c.row})`).join('; ')}` : ' (בלי שינוי בערכים)'}</div>`).join('')}${(fr.omitted || []).length ? `<div>שורות שהושמטו: ${fr.omitted.join(', ')}</div>` : ''}${(fr.links || []).map((l) => `<div>שורות ${l.rows[0]} ו-${l.rows[1]}: ${l.relation === 'same_place' ? 'רשומות נפרדות לאותו סניף או מקום, נשארו כשורות נפרדות' : 'שונים, נשארו כשורות נפרדות'}</div>`).join('')}<small class="muted">שורה 1 היא הכותרת. כל הצעה למטה נבדקת ודורשת אישור.</small></div>`; };
 const aiPreOwner = () => String(state.user?._id || state.user?.id || '');
 // The picked file is copied into memory right away, so the upload never depends on the device's file handle (Android can drop it after the picker closes). null = unreadable.
-const memFile = async (file) => { try { const buf = typeof file.arrayBuffer === 'function' ? await file.arrayBuffer() : await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsArrayBuffer(file); }); if (!buf || !buf.byteLength) return null; const ext = (file.name.match(/\.([A-Za-z0-9]+)$/) || [])[1]?.toLowerCase(); const byExt = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[ext]; return new File([buf], file.name, { type: file.type || byExt || '', lastModified: file.lastModified }); } catch { return null; } };
+const fileBytes = (file) => typeof file.arrayBuffer === 'function' ? file.arrayBuffer() : new Promise((res, rej) => { const reader = new FileReader(); reader.onload = () => res(reader.result); reader.onerror = () => rej(reader.error); reader.readAsArrayBuffer(file); });
+const memFile = async (file) => { try { const buf = await fileBytes(file); if (!buf || !buf.byteLength) return null; const ext = (file.name.match(/\.([A-Za-z0-9]+)$/) || [])[1]?.toLowerCase(); const byExt = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[ext]; return new File([buf], file.name, { type: file.type || byExt || '', lastModified: file.lastModified }); } catch { return null; } };
 const UPLOAD_NET_MSG = 'הקובץ לא נשלח: החיבור לשרת נותק או שלא ניתן היה לקרוא את הקובץ מהמכשיר. אפשר לנסות שוב בלחיצה על "נסו שוב לשלוח את הקובץ".';
-// Reads the file into memory, then sends it to its flow at once (PDF/image are read by Claude; tables are read by the server). Nothing is changed without a card approval.
-const AI_KIND_LABEL = { single: 'אישור בודד', licenses: 'טבלת אישורים', tasks: 'משימות', team: 'צוות', branches: 'סניפים', agreements: 'מסמך להסכם שכירות' };
-// One assistant for every file: the server classifies the file once (header row for tables, one read for PDF/image). A confident answer
-// goes straight to that topic's existing flow; otherwise the topic card is shown. Nothing is saved here; every change still needs its card and password.
+// Read and classify locally before selecting a workflow. Nothing is changed without approval.
+const AI_KIND_LABEL = { checks: 'דוח שיקים היסטורי', rent_history: 'דוח שכירות היסטורי', single: 'אישור בודד', licenses: 'טבלת אישורים', tasks: 'משימות', team: 'צוות', branches: 'סניפים', agreements: 'מסמך להסכם שכירות' };
+// Routes recognized tables without requiring a mode. Unidentified PDFs and images get a local topic prompt.
 const aiTriage = async (file0) => {
+  dropPendingExternal();
   const hint = String(document.getElementById('aiForm')?.elements?.prompt?.value || '').replace(/\s+/g, ' ').trim().slice(0, 400);
   const mine = { file: file0, owner: aiPreOwner(), classifying: true, hint }; aiRouteFile = mine; renderAi();
   const f = await memFile(file0);
@@ -574,23 +577,65 @@ const aiTriage = async (file0) => {
   try { const fd = new FormData(); fd.append('file', f); fd.append('fileName', f.name); if (hint) fd.append('hint', hint); r = await api('/api/ai/files/classify', { method: 'POST', body: fd }); } catch (error) { r = null; mine.note = error.status === 0 ? UPLOAD_NET_MSG : ''; }
   if (aiRouteFile !== mine) return;
   if (r && r.kind && AI_KIND_LABEL[r.kind]) {
-    aiRouteFile = null; aiChat.push({ role: 'assistant', text: `זיהיתי: ${AI_KIND_LABEL[r.kind]}${r.reason ? ` (${r.reason})` : ''}. ממשיך לפי הנושא הזה, והפרטים נקראים ומוצעים לבדיקה.` });
-    if (r.kind === 'single') { renderAi(); return licenseForm(null, state.types, f, true, hint); }
-    aiRouteRun = { file: f, mode: r.kind }; aiMode = r.kind; return renderAi();
+    aiRouteFile = null;
+    if (['checks', 'rent_history'].includes(r.kind)) return aiHistoryPreview(f);
+    aiChat.push({ role: 'assistant', text: `זיהיתי: ${AI_KIND_LABEL[r.kind]}${r.reason ? ` (${r.reason})` : ''}. ממשיך לפי הנושא הזה. אם נדרשת קריאה חיצונית, אבקש אישור נפרד.` });
+    if (r.kind === 'single') { renderAi(); return licenseForm(null, state.types, f, false, hint); }
+    aiRouteRun = { file: f, mode: r.kind }; aiReturnToChatAfterUpload = true; aiMode = r.kind; return renderAi();
   }
   mine.classifying = false; if (!mine.note) mine.note = r && r.reason ? `לא הייתי בטוח מספיק (${r.reason}).` : 'לא זיהיתי את סוג המסמך בוודאות.'; renderAi();
 };
-const aiUploadFile = async (file, endpoint) => {
-  const mem = await memFile(file); if (!mem) { aiChat.push({ role: 'assistant', text: 'לא הצלחתי לקרוא את הקובץ מהמכשיר. בחרו אותו שוב.' }); return renderAi(); }
-  aiChat.push({ role: 'user', text: `קובץ: ${mem.name}` }); aiRetry = null; renderAi(true);
-  try { const fd = new FormData(); fd.append('file', mem); const r = await api(endpoint, { method: 'POST', body: fd }); aiChat.push({ role: 'assistant', text: r.summary || '', proposal: r, done: {} }); }
-  catch (error) { if (error.status === 0) { aiChat.push({ role: 'error', text: UPLOAD_NET_MSG }); aiRetry = { file: mem, endpoint }; } else aiChat.push({ role: 'error', text: error.message }); }
-  renderAi();
+const aiHistoryPreview = async (file, issuingBook = '', previous = null) => {
+  const owner = aiPreOwner();
+  const generation = sessionGen;
+  if (!previous) aiChat.push({ role: 'user', localOnly: true, text: `קובץ לבדיקה: ${file.name}` });
+  renderAi(true);
+  try {
+    const fd = new FormData(); fd.append('file', file);
+    if (issuingBook) fd.append('issuingBook', issuingBook);
+    const review = await api('/api/ai/history/preview', { method: 'POST', body: fd });
+    if (owner !== aiPreOwner() || generation !== sessionGen) return;
+    if (previous) { previous.historyReview = review; previous.historyResult = null; }
+    else aiChat.push({ role: 'assistant', localOnly: true, historyReview: review, historyFile: file });
+  } catch (error) {
+    if (owner !== aiPreOwner() || generation !== sessionGen) return;
+    aiChat.push({ role: 'error', localOnly: true, text: error.message });
+  }
+  if (state.page === 'ai') renderAi();
 };
-const aiRetryButton = () => { const rb = document.createElement('button'); rb.type = 'button'; rb.className = 'secondary'; rb.id = 'aiRetryUpload'; rb.textContent = 'נסו שוב לשלוח את הקובץ'; rb.onclick = () => { const r0 = aiRetry; aiRetry = null; aiUploadFile(r0.file, r0.endpoint); }; return rb; };
-const aiPreHash = async (file) => { try { const h = await crypto.subtle.digest('SHA-256', await file.arrayBuffer()); return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, '0')).join(''); } catch { return ''; } };
+const aiHistoryHtml = (message, i) => {
+  const review = message.historyReview;
+  const active = review.canConfirm && !message.historyResult && !message.historyBusy && !message.historyLocked;
+  const group = (key, label) => `<section class="ai-history-group ai-history-${key}"><h4>${label} (${review[key].length})</h4>${review[key].length ? review[key].map((r) => `<div class="ai-history-item">${active && key === 'proposed' ? `<label class="check-row"><input type="checkbox" data-history-row="${Number(r.row)}" ${message.selectedRows?.includes(r.row) ? 'checked' : ''}> לכלול שורה ${esc(r.row)} באישור</label>` : ''}<strong>שורה ${esc(r.row)}${r.title ? ` · ${esc(r.title)}` : ''}</strong>${r.amount ? ` · <bdi>${(r.amount / 100).toLocaleString('he-IL', {maximumFractionDigits: 2})} ₪</bdi>` : ''}${r.reference ? ` · שיק <bdi>${esc(r.reference)}</bdi>` : ''}${r.book ? ` · מקור <bdi>${esc(r.book)}</bdi>` : ''}${r.dueDate ? ` · יעד <bdi>${esc(r.dueDate)}</bdi>` : ''}<div>${esc(r.message)}</div>${r.handed || r.cleared ? `<small>${r.handed ? `מסירה: <bdi>${esc(r.handed)}</bdi> ` : ''}${r.cleared ? `פירעון: <bdi>${esc(r.cleared)}</bdi>` : ''}</small>` : ''}</div>`).join('') : '<div>אין שורות בסעיף זה.</div>'}</section>`;
+  const suppliers = (review.supplierProposals || []).map(r => `<div class="ai-history-item ai-review"><strong>שורה ${esc(r.row)} · ${esc(r.title)} · שיק <bdi>${esc(r.reference)}</bdi></strong><div>${esc(r.message)}</div><div>סכום: <bdi>${(r.amount/100).toLocaleString('he-IL')} ₪</bdi> · מקור: <bdi>${esc(r.book)}</bdi> · יעד: <bdi>${esc(r.dueDate)}</bdi></div><small>${r.handed ? `מסירה: <bdi>${esc(r.handed)}</bdi> ` : ''}${r.cleared ? `פירעון: <bdi>${esc(r.cleared)}</bdi>` : ''}</small>${message.supplierResults?.[r.row] ? `<div>${esc(message.supplierResults[r.row])}</div>` : r.batchId && !message.historyBusy ? `<div class="ai-history-controls"><label>הסיסמה הנוכחית<input type="password" data-history-supplier-password="${i}:${Number(r.row)}" autocomplete="current-password"></label><button type="button" class="primary" data-history-supplier-confirm="${i}:${Number(r.row)}">אישור יצירת הספק ורישום השיק</button></div>` : ''}</div>`).join('');
+  const books = review.review.some((r) => r.needsBook) && !message.historyResult && !message.historyBusy && !message.historyLocked ? (review.books?.length ? `<div class="ai-history-controls"><label>מקור לשורות בלי חשבון או פנקס בלבד<select data-history-book="${i}"><option value="">בחרו מקור קיים</option>${review.books.map((b) => `<option>${esc(b)}</option>`).join('')}</select></label><button type="button" class="secondary" data-history-book-apply="${i}">בדיקה מחדש</button></div>` : '<p>אין מקור מנפיק מזוהה ברישומים הקיימים. אפשר להוסיף לקובץ עמודת מזהה חשבון או פנקס ולהעלות אותו שוב.</p>') : '';
+  const confirmation = active ? `<div class="ai-history-controls"><label>הסיסמה הנוכחית<input type="password" data-history-password="${i}" autocomplete="current-password"></label><button type="button" class="primary" data-history-confirm="${i}">אישור ושמירת השורות שסומנו</button><small class="muted">שורות שלא סומנו ושורות לבירור לא יישמרו.</small></div>` : '';
+  const outcome = message.historyResult ? `<div class="ai-review"><strong>תוצאות האישור</strong>${message.historyResult.map(r => `<div>שורה ${esc(r.row)}: ${esc(r.message)}</div>`).join('')}<div>יתר השורות לא נכללו באישור.</div></div>` : '';
+  return `<div class="ai-history" data-history-review="${i}"><h3>${esc(AI_KIND_LABEL[review.kind] || 'דוח היסטורי')}</h3><p>השוואה לרשומות הקיימות. ההעלאה לא יוצרת ולא משנה תשלומים.</p>${review.writeUnavailable ? `<p class="ai-review" role="status">${esc(review.writeUnavailable)}</p>` : ''}${review.selectedBook ? `<p>המקור שנבחר לשורות שבהן לא הופיע מקור: <bdi>${esc(review.selectedBook)}</bdi>.</p>` : ''}${(review.problems || []).map((m) => `<p class="form-error">${esc(m)}</p>`).join('')}${group('already', 'כבר תואם לרישום')}${group('proposed', 'הצעות לבדיקה')}${group('review', 'דורש בירור')}${suppliers ? `<section class="ai-history-group"><h4>ספק חדש · אישור נפרד</h4>${suppliers}</section>` : ''}${books}${confirmation}${outcome}${message.historyBusy ? '<p>בודק את הפעולה…</p>' : ''}${message.historyError ? `<p class="form-error">${esc(message.historyError)}</p>` : ''}</div>`;
+};
+const aiExternalData = new WeakMap();
+let aiExternalSelection = 0;
+const dropPendingExternal = () => {
+  aiExternalSelection++; aiRetry = null;
+  for (let i = aiChat.length - 1; i >= 0; i--) {
+    if (aiExternalData.has(aiChat[i])) { aiExternalData.delete(aiChat[i]); aiChat.splice(i, 1); }
+  }
+};
+const aiUploadFile = async (file, endpoint) => {
+  const owner = aiPreOwner(); const gen = sessionGen;
+  dropPendingExternal(); aiPre = null; const selection = aiExternalSelection;
+  const mem = await memFile(file);
+  if (selection !== aiExternalSelection || owner !== aiPreOwner() || gen !== sessionGen || state.page !== 'ai') return;
+  if (!mem) { aiChat.push({ role: 'assistant', localOnly: true, text: 'לא הצלחתי לקרוא את הקובץ מהמכשיר. בחרו אותו שוב.' }); return renderAi(); }
+  const msg = { role: 'assistant', localOnly: true, text: '', externalName: mem.name };
+  aiExternalData.set(msg, { file: mem, endpoint, owner, gen });
+  aiChat.push(msg); renderAi();
+};
+const externalConsentHtml = (m, i) => aiExternalData.has(m) ? `<div class="ai-action" data-external-consent="${i}"><strong>קריאה חיצונית של קובץ</strong><p><bdi class="ai-external-name" dir="auto">${esc(m.externalName)}</bdi></p><p>הקובץ המלא יישלח ל-Claude (Anthropic) לקריאה. האישור חל רק על הקובץ הזה; הוא לא שומר שינוי במערכת. אין לשלוח דוח שיקים רגיש במסלול הזה.</p><label class="check-row"><input type="checkbox" data-external-check="${i}"> אני מאשר/ת לשלוח את הקובץ הזה ל-Anthropic.</label><button type="button" class="primary" data-external-send="${i}" disabled>אישור ושליחה לקריאה</button> <button type="button" class="secondary" data-external-cancel="${i}">ביטול</button></div>` : '';
+const aiRetryButton = () => { const rb = document.createElement('button'); rb.type = 'button'; rb.className = 'secondary'; rb.id = 'aiRetryUpload'; rb.textContent = 'נסו שוב לשלוח את הקובץ'; rb.onclick = () => { const r0 = aiRetry; aiRetry = null; if (r0?.gen === sessionGen) aiUploadFile(r0.file, r0.endpoint); }; return rb; };
+const aiPreHash = async (file) => { try { const h = await crypto.subtle.digest('SHA-256', new Uint8Array(await fileBytes(file))); return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, '0')).join(''); } catch { return ''; } };
 // The card is bound to the tab, the signed-in account and the exact file bytes (sha256). Switching tab, account or file drops it.
-const aiPreStart = async (file, endpoint, mode) => { aiPre = { file, endpoint, mode, owner: aiPreOwner(), stage: 'choose', sha: await aiPreHash(file) }; renderAi(); };
+const aiPreStart = async (file, endpoint, mode) => { dropPendingExternal(); const selection = aiExternalSelection; const owner = aiPreOwner(); const gen = sessionGen; const sha = await aiPreHash(file); if (selection !== aiExternalSelection || owner !== aiPreOwner() || gen !== sessionGen || state.page !== 'ai') return; aiPre = { file, endpoint, mode, owner, stage: 'choose', sha }; renderAi(); };
 const AI_PRE_DUP = { branches: 'אותו מעון בדיוק נכתב פעמיים', team: 'אותו משתמש בדיוק נכתב פעמיים', tasks: 'אותה משימה בדיוק נכתבה פעמיים', licenses: 'אותו אישור בדיוק נכתב פעמיים' };
 const AI_PRE_SAME = { branches: 'אותו מעון בשתי שורות עם נתונים שונים או משלימים: להשאיר את שתי השורות כפי שהן', team: 'אותו סניף, משתמשים שונים: להשאיר את שתי השורות', tasks: 'אותו סניף, משימות נפרדות: להשאיר את שתי השורות', licenses: 'אותו סניף, אישורים נפרדים: להשאיר את שתי השורות' };
 const aiPreCard = (parent, endpoint) => {
@@ -631,7 +676,8 @@ const renderAi = (pending = false) => {
   const first = String(state.user.name || '').split(' ')[0];
   const empty = `<div class="ai-empty"><span class="ai-spark">${AI_SPARK}</span><h2>שלום ${esc(first)}, במה לעזור?</h2><p>כתבו בחופשיות, בעברית. אפשר גם להתחיל מאחד הרעיונות:</p><div class="ai-ideas">${AI_IDEAS.map((t) => `<button type="button" class="ai-idea" data-idea="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`;
   const proposalHtml = (m) => `${m.text ? `<p>${esc(m.text)}</p>` : ''}${coverageHtml(m.proposal.coverage)}${fileReviewHtml(m.proposal.fileReview)}${m.proposal.actions.map((a, i) => { const d = describeAction(a, m.proposal.branches); const st = m.done?.[i]; if (st?.ok && st.payerFail) { d.head = 'הסניף נוצר'; d.lines = [`שם: ${a.fields?.name || ''}`, `גוף משלם: ${st.payerNow || 'לא נקשר'}`]; } return `<div class="ai-action ${st?.ok ? 'done' : ''}"><strong>${esc(d.head)}</strong>${d.lines.map((l) => `<div>${esc(l)}</div>`).join('')}${a.needsChoice && !st?.ok && a.choiceField === 'assignees' ? `<fieldset class="ai-pick"><legend>בחרו למי להקצות את המשימה</legend>${a.candidates.map((c) => `<label class="check-row ai-cand"><input type="checkbox" name="ac-${aiChat.indexOf(m)}-${i}" value="${esc(c.id)}"> <span>${esc(c.name)}${c.branches ? `<small class="ai-diff">${esc(c.branches)}</small>` : ''}</span></label>`).join('')}</fieldset>` : ''}${a.needsChoice && !st?.ok && a.choiceField !== 'assignees' ? `<fieldset class="ai-pick"><legend>${a.choiceField === 'paymentId' ? 'בחרו את התשלום' : a.choiceField === 'groupId' ? 'בחרו את התשלום המרוכז' : a.domain === 'license' ? 'בחרו אישור' : a.domain === 'authority' ? 'בחרו גוף תשלום' : a.choiceField === 'agreementPayer' ? 'בחרו גוף תשלום' : a.choiceField === 'branchPayer' ? 'בחרו גוף משלם' : a.choiceField === 'amountScope' ? 'שינוי הסכום חל:' : 'בחרו סניף'}</legend>${a.candidates.map((c) => `<label class="check-row ai-cand"><input type="radio" name="bc-${aiChat.indexOf(m)}-${i}" value="${esc(c.id)}"> <span>${esc(c.name)}${c.detail ? `<small class="ai-diff">${esc(c.detail)}</small>` : ''}${a.type === 'delete_branch' && c.before ? `<small class="ai-diff">${esc(deleteBranchCounts(c.before))}</small>` : ''}${c.before && a.fields ? Object.entries(a.fields).map(([k, v]) => `<small class="ai-diff">${esc(BRANCH_FIELD[k] || k)} נוכחי: ${esc(iso(bval(k, c.before[k])))}</small><small class="ai-diff">${esc(BRANCH_FIELD[k] || k)} מוצע: ${esc(iso(bval(k, v)))}</small>`).join('') : ''}</span></label>`).join('')}</fieldset>${a.choiceField === 'amountScope' ? `<div class="ai-from" data-fromwrap="${aiChat.indexOf(m)}:${i}" hidden><label class="ai-pw">תאריך תחולה<input type="date" data-from="${aiChat.indexOf(m)}:${i}" value="${esc(a.effectiveFrom || '')}"></label></div>` : ''}` : ''}${a.needsNewUser && !st?.ok ? `<div class="ai-newuser"><label class="ai-pw">תפקיד<select data-nurole="${aiChat.indexOf(m)}:${i}"><option value="Manager" ${a.suggestedRole === 'Manager' ? 'selected' : ''}>מנהל סניף</option><option value="Admin" ${a.suggestedRole === 'Admin' ? 'selected' : ''}>מנהל חשבון</option></select></label><label class="ai-pw">סיסמה ראשונית למשתמש החדש<input type="password" autocomplete="new-password" data-nupass="${aiChat.indexOf(m)}:${i}"></label><label class="check-row"><input type="checkbox" data-nuai="${aiChat.indexOf(m)}:${i}"> לאפשר למשתמש להשתמש בעוזר ה-AI</label></div>` : ''}${a.sensitive && !st?.ok && !st?.dismissed ? `<label class="ai-pw">הסיסמה הנוכחית שלכם<input type="password" autocomplete="current-password" data-pass="${aiChat.indexOf(m)}:${i}"></label>` : ''}${st?.ok ? (st.stepDone ? '<span class="ai-state ok">הסניף נבחר. בחירת גוף התשלום בכרטיס הבא. לא נשמר דבר</span>' : st.payerFail ? (st.payerNow ? `<span class="ai-state err">הסניף נוצר, אבל הקישור לגוף המשלם שנבחר נכשל (הוא השתנה או נמחק מאז ההצעה). כרגע מקושר גוף משלם אחר: ${esc(st.payerNow)}. אל תיצרו את הסניף שוב. בדקו שזה הגוף הנכון.</span>` : '<span class="ai-state err">הסניף נוצר, אבל גוף המשלם לא נקשר אליו (הוא השתנה או נמחק מאז ההצעה). אל תיצרו את הסניף שוב. פתחו את הסניף וקשרו גוף משלם ידנית.</span>') : st.cleanup ? '<span class="ai-state ok">הסניף נמחק. ניקוי של אישורים או קבצים שנוצרו בזמן המחיקה ממתין ויושלם אוטומטית ברקע</span>' : st.pending ? '<span class="ai-state ok">הקישור לקובץ הוסר. מחיקת הקובץ מהאחסון עדיין ממתינה ולא הושלמה</span>' : '<span class="ai-state ok">בוצע</span>') : st?.dismissed ? '<span class="ai-state">בוטל, לא נשמר דבר</span>' : `${st?.error ? `<span class="ai-state err">${esc(st.error)}</span>` : ''}${a.type === 'create_agreement_step' ? `<button type="button" class="primary small-btn" data-aistep="${aiChat.indexOf(m)}:${i}">המשך לבחירת גוף התשלום (לא נשמר דבר)</button>` : `<button type="button" class="primary small-btn" data-confirm="${aiChat.indexOf(m)}:${i}">אישור ושמירה</button>`} <button type="button" class="secondary small-btn" data-dismiss="${aiChat.indexOf(m)}:${i}">ביטול</button>`}</div>`; }).join('')}${m.proposal.unclear ? `<p class="ai-unclear">לא ברור: ${esc(m.proposal.unclear)}</p>` : ''}${(m.proposal.rejected || []).length ? `<p class="ai-unclear">לא נכלל: ${esc(m.proposal.rejected.join(' · '))}</p>` : ''}${m.proposal.actions.length ? (m.proposal.actions.every((_, i) => m.done?.[i]?.ok) ? '' : m.proposal.actions.some((_, i) => m.done?.[i]?.ok) ? '<small>מה שאושר כבר נשמר. שינוי אחר לא נשמר עד שתאשרו אותו בנפרד.</small>' : '<small>שום דבר לא נשמר עד שתאשרו כל שינוי בנפרד.</small>') : ''}`;
-  const msgs = aiChat.map((m) => `<div class="ai-row ${m.role}">${m.role === 'user' ? '' : `<span class="ai-avatar">${m.role === 'error' ? '!' : '✦'}</span>`}<div class="ai-msg ${m.role}">${m.via ? `<small class="ai-via">זוהה: ${esc(m.via)}</small>` : ''}${m.proposal ? proposalHtml(m) : esc(m.text)}${(m.files || []).length ? `<div class="ai-files">${m.files.map((f) => `<button type="button" class="secondary small-btn" data-openlic="${esc(f.id)}">פתיחת הקובץ: ${esc(f.label)}</button>`).join('')}</div>` : ''}${m.choices ? choicesHtml(m, aiChat.indexOf(m)) : ''}${m.csv ? `<div class="ai-files"><button type="button" class="secondary small-btn" data-aicsv="${aiChat.indexOf(m)}">ייצוא הרשימה המוצגת ל-CSV (${m.csv.rows.length} שורות)</button></div>` : ''}${m.print ? `<div class="ai-files"><button type="button" class="secondary small-btn" data-aiprint="${aiChat.indexOf(m)}">הפקת דוח (הדפסה / שמירה כ־PDF)</button></div>` : ''}${m.exportAll ? `<div class="ai-files"><button type="button" class="secondary small-btn" data-aiexportall="${aiChat.indexOf(m)}">${m.exportAll.noun === 'אישורים' ? (m.exportAll.total > 500 ? `ייצוא 500 הראשונים מתוך ${m.exportAll.total} אישורים ל-CSV (קטוע)` : `ייצוא כל ${m.exportAll.total} האישורים בסינון ל-CSV`) : (m.exportAll.total > 500 ? `ייצוא 500 הראשונים מתוך ${m.exportAll.total} משתמשים ל-CSV (קטוע, בלי אימיילים)` : `ייצוא כל ${m.exportAll.total} המשתמשים ל-CSV (בלי אימיילים)`)}</button></div>` : ''}</div></div>`).join('');
+  const taskContextHtml = (m) => `${m.taskList?.length ? `<ol class="ai-task-list">${m.taskList.map((task, i) => `<li><strong>${esc(task.title)}</strong> · ${esc(TASK_STATUS_HE[task.status] || task.status)}${task.dueDate ? ` · יעד <bdi>${esc(task.dueDate)}${task.dueTime ? ` ${esc(task.dueTime)}` : ''}</bdi>` : ''}${m.taskChoice ? ` <button data-task-conv-pick="${aiChat.indexOf(m)}:${i}" type="button" class="secondary small-btn">בחירת משימה ${i + 1}</button>` : ''}</li>`).join('')}</ol>` : ''}${m.taskSource ? '<button type="button" class="secondary small-btn ai-task-source" data-task-conv-source>פתיחת מסך משימות</button>' : ''}`;
+  const msgs = aiChat.map((m) => `<div class="ai-row ${m.role}">${m.role === 'user' ? '' : `<span class="ai-avatar">${m.role === 'error' ? '!' : '✦'}</span>`}<div class="ai-msg ${m.role}">${m.via ? `<small class="ai-via">זוהה: ${esc(m.via)}</small>` : ''}${m.historyReview ? aiHistoryHtml(m, aiChat.indexOf(m)) : m.proposal ? proposalHtml(m) : esc(m.text)}${taskContextHtml(m)}${externalConsentHtml(m, aiChat.indexOf(m))}${(m.files || []).length ? `<div class="ai-files">${m.files.map((f) => `<button type="button" class="secondary small-btn" data-openlic="${esc(f.id)}">פתיחת הקובץ: ${esc(f.label)}</button>`).join('')}</div>` : ''}${m.choices ? choicesHtml(m, aiChat.indexOf(m)) : ''}${m.csv ? `<div class="ai-files"><button type="button" class="secondary small-btn" data-aicsv="${aiChat.indexOf(m)}">ייצוא הרשימה המוצגת ל-CSV (${m.csv.rows.length} שורות)</button></div>` : ''}${m.print ? `<div class="ai-files"><button type="button" class="secondary small-btn" data-aiprint="${aiChat.indexOf(m)}">הפקת דוח (הדפסה / שמירה כ־PDF)</button></div>` : ''}${m.exportAll ? `<div class="ai-files"><button type="button" class="secondary small-btn" data-aiexportall="${aiChat.indexOf(m)}">${m.exportAll.noun === 'אישורים' ? (m.exportAll.total > 500 ? `ייצוא 500 הראשונים מתוך ${m.exportAll.total} אישורים ל-CSV (קטוע)` : `ייצוא כל ${m.exportAll.total} האישורים בסינון ל-CSV`) : (m.exportAll.total > 500 ? `ייצוא 500 הראשונים מתוך ${m.exportAll.total} משתמשים ל-CSV (קטוע, בלי אימיילים)` : `ייצוא כל ${m.exportAll.total} המשתמשים ל-CSV (בלי אימיילים)`)}</button></div>` : ''}</div></div>`).join('');
   const typing = pending ? '<div class="ai-row assistant"><span class="ai-avatar">✦</span><div class="ai-msg assistant ai-typing" aria-label="העוזר כותב"><i></i><i></i><i></i></div></div>' : '';
   app.innerHTML = `<section class="ai-page${aiNoteOpen ? ' show-note' : ''}"><div class="ai-head"><span class="ai-head-spark">${AI_SPARK}</span><div><h2>העוזר</h2><small>הצעות בלבד, אתם מאשרים כל שינוי</small></div><button type="button" class="ai-info" id="aiInfo" aria-label="הסבר על המצב" aria-expanded="${aiNoteOpen}">i</button></div><div class="ai-log" id="aiLog" aria-live="polite">${aiChat.length || pending ? msgs + typing : empty}</div><div class="ai-modes" role="tablist"><button type="button" data-aimode="chat" class="${aiMode === 'chat' ? 'on' : ''}">אוטומטי</button><button type="button" data-aimode="tasks" class="${aiMode === 'tasks' ? 'on' : ''}">משימות</button><button type="button" data-aimode="reports" class="${aiMode === 'reports' ? 'on' : ''}">דוחות</button>${state.user && state.user.role === 'Admin' ? `<button type="button" data-aimode="rent" class="${aiMode === 'rent' ? 'on' : ''}">שכירות</button><button type="button" data-aimode="misc" class="${aiMode === 'misc' ? 'on' : ''}">תשלומים שונים</button><button type="button" data-aimode="agreements" class="${aiMode === 'agreements' ? 'on' : ''}">הסכמים</button><button type="button" data-aimode="branches" class="${aiMode === 'branches' ? 'on' : ''}">סניפים</button><button type="button" data-aimode="groups" class="${aiMode === 'groups' ? 'on' : ''}">תשלום מרוכז</button><button type="button" data-aimode="notifications" class="${aiMode === 'notifications' ? 'on' : ''}">התראות</button><button type="button" data-aimode="licenses" class="${aiMode === 'licenses' ? 'on' : ''}">אישורים</button><button type="button" data-aimode="authorities" class="${aiMode === 'authorities' ? 'on' : ''}">רשויות</button><button type="button" data-aimode="team" class="${aiMode === 'team' ? 'on' : ''}">צוות</button>` : ''}</div><form id="aiForm" class="ai-composer"><textarea name="prompt" rows="1" maxlength="20000" placeholder="${aiMode === 'tasks' ? 'לדוגמה: סגור את משימת התשלום לספק' : 'כתבו כאן...'}" aria-label="הודעה לעוזר" required ${pending ? 'disabled' : ''}></textarea><button class="ai-send" id="aiSend" aria-label="שליחה" ${pending ? 'disabled' : ''}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form><p class="ai-note">${aiMode === 'agreements' ? 'במצב הסכמים העוזר מציע עדכון סכום, תדירות, אמצעי תשלום או תאריך ראשון, או סגירת הסכם. זה רישום במערכת בלבד, לא תשלום. כל שינוי דורש את הסיסמה שלכם.' : aiMode === 'groups' ? 'במצב תשלום מרוכז העוזר מציע איגוד תשלומים ממתינים של אותה רשות לתשלום אחד, או שינוי מצב שלו. זה רישום במערכת בלבד. שינוי מצב דורש את הסיסמה שלכם.' : aiMode === 'notifications' ? 'במצב התראות העוזר מציע שינוי מצב טיפול בהתראות קיימות (פתוחה, בטיפול, טופלה, נדחתה). אפשר לשנות בחזרה.' : aiMode === 'licenses' ? 'במצב אישורים העוזר מציע הוספת סוג אישור, הסרת סוג, העברת אישור לארכיון או מחיקת הקובץ המצורף בלבד. כל פעולה מחיקה דורשת את הסיסמה שלכם.' : aiMode === 'authorities' ? 'במצב רשויות העוזר מציע הוספת גוף תשלום או מחיקתו. מחיקה דורשת את הסיסמה שלכם, ולא ניתן למחוק גוף עם הסכם פעיל.' : aiMode === 'team' ? 'במצב צוות העוזר מציע הוספת משתמש (שם, דוא״ל, סניפים). התפקיד, הרשאת ה-AI והסיסמה הראשונית נקבעים על ידכם בכרטיס, העוזר לא רואה אותם, והאישור דורש את הסיסמה שלכם.' : aiMode === 'branches' ? 'במצב סניפים העוזר מציע פתיחה או עדכון של פרטי סניף (שם, כתובת, מנהל, טלפון). אין מחיקה. שם שכבר קיים נחסם, ואתם מאשרים כל שינוי.' : aiMode === 'reports' ? 'במצב דוחות העוזר רק בוחר דוח קריאה מרשימה קבועה. השרת מריץ אותו על מה שמותר לכם לראות. העוזר לא רואה את הנתונים ולא משנה דבר.' : aiMode === 'misc' ? 'במצב תשלומים שונים העוזר מציע רישום תשלום חדש לספק (צ׳ק או העברה, עם ספק קבוע או בלעדיו), סימון נמסר או נפרע, וביטול סימון או רישום. זה רישום במערכת בלבד, לא ביצוע תשלום. כל שינוי דורש את הסיסמה שלכם. לדוחות כתבו למשל: כמה פתוח לספק X.' : aiMode === 'rent' ? 'במצב שכירות העוזר רואה רק תשלומי שכירות שלא שובצו לתשלום מרוכז. הוא מציע רישום סטטוס בלבד, ואתם מאשרים. אין כאן ביצוע תשלום.' : aiMode === 'tasks' ? 'במצב משימות העוזר רואה רק את המשימות הפתוחות שלכם ואת הסניפים שלכם. הוא מציע שינוי, ואתם מאשרים אותו לפני שמירה.' : 'במצב אוטומטי העוזר מזהה לבד מה ביקשתם ומעביר את הבקשה לאזור המתאים. כל שינוי מוצג כהצעה בכרטיס ודורש את אישורכם (ולפעמים סיסמה). זוכר את מה שנאמר ומה בוצע בשיחה, ומזהה בקשות כפולות. אפשר גם לבחור אזור ידנית.'}</p></section>`;
   const form = document.getElementById('aiForm'); const box = form.elements.prompt;
@@ -639,7 +685,7 @@ const renderAi = (pending = false) => {
   if (aiMode === 'branches') {
     // File update: CSV is read by the server with no AI; a PDF or image is read by Claude. Branch matching is done by the server.
     const panel = document.createElement('div'); panel.className = 'ai-doc'; panel.id = 'aiBranchFilePanel';
-    panel.innerHTML = '<strong>עדכון סניפים מקובץ</strong><label class="secondary ai-doc-pick" for="aiBranchFile"><span>בחירת קובץ: <bdi dir="ltr">Excel, Word, CSV, PDF</bdi> או תמונה</span></label><input type="file" id="aiBranchFile" class="ai-doc-input" accept=".xlsx,.docx,.csv,.tsv,.txt,application/pdf,image/jpeg,image/png,image/webp"><small class="muted">קובץ <bdi dir="ltr">Excel</bdi>, <bdi dir="ltr">Word</bdi> (הטבלה הראשונה, בלי תאים ממוזגים) או <bdi dir="ltr">CSV</bdi> נקרא בשרת בלי AI. מ-Excel נקרא הגיליון הראשון בלבד, בלי מאקרו. <bdi dir="ltr">PDF</bdi> או תמונה נשלחים ל-<bdi dir="ltr">Claude</bdi> לקריאה. הקובץ עצמו לא נשמר. לכל סניף יוצג כרטיס עם לפני ואחרי, ושום דבר לא נשמר בלי אישור.</small>';
+    panel.innerHTML = '<strong>עדכון סניפים מקובץ</strong><label class="secondary ai-doc-pick" for="aiBranchFile"><span>בחירת קובץ: <bdi dir="ltr">Excel, Word, CSV, PDF</bdi> או תמונה</span></label><input type="file" id="aiBranchFile" class="ai-doc-input" accept=".xlsx,.docx,.csv,.tsv,.txt,application/pdf,image/jpeg,image/png,image/webp"><small class="muted">קובץ <bdi dir="ltr">Excel</bdi>, <bdi dir="ltr">Word</bdi> (הטבלה הראשונה, בלי תאים ממוזגים) או <bdi dir="ltr">CSV</bdi> נקרא בשרת בלי AI. מ-Excel נקרא הגיליון הראשון בלבד, בלי מאקרו. <bdi dir="ltr">PDF</bdi> או תמונה נשלחים ל-<bdi dir="ltr">Claude</bdi> לקריאה רק לאחר אישור מפורש. הקובץ עצמו לא נשמר. לכל סניף יוצג כרטיס עם לפני ואחרי, ושום דבר לא נשמר בלי אישור.</small>';
     form.parentElement.insertBefore(panel, form);
     const fin = panel.querySelector('#aiBranchFile'); if (aiRetry && aiRetry.endpoint === '/api/ai/branches/file-propose') panel.appendChild(aiRetryButton());
     fin.onchange = () => { const file = fin.files[0]; if (!file) return; if (/\.(xlsx|docx|csv|tsv|txt)$/i.test(file.name)) return aiPreStart(file, '/api/ai/branches/file-propose', 'branches'); if (!(['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type) || /\.(pdf|jpe?g|png|webp)$/i.test(file.name))) { aiChat.push({ role: 'user', text: `קובץ: ${file.name}` }, { role: 'assistant', text: 'סוג הקובץ הזה לא נתמך. אפשר להעלות Excel (xlsx), Word (docx) עם טבלה, CSV, PDF או תמונה. קבצי xls או doc ישנים: שמרו כ-xlsx או docx והעלו שוב.' }); return renderAi(); } return aiUploadFile(file, '/api/ai/branches/file-propose'); };
@@ -648,19 +694,19 @@ const renderAi = (pending = false) => {
   if (aiMode !== 'branches' && aiMode !== 'agreements') {
     // Attachments outside the branch-file and agreement-document flows: nothing is uploaded or read here. The user gets a clear answer instead of silence.
     const ap = document.createElement('div'); ap.className = 'ai-doc'; ap.id = 'aiAttachPanel';
-    ap.innerHTML = `<label class="secondary ai-doc-pick" for="aiAttachFile"><span>צירוף קובץ</span></label><input type="file" id="aiAttachFile" class="ai-doc-input" accept=".xlsx,.docx,.csv,.tsv,.txt,application/pdf,image/jpeg,image/png,image/webp"><small class="muted">${aiMode === 'tasks' || aiMode === 'team' || aiMode === 'licenses' ? `בלשונית ${aiMode === 'team' ? 'צוות' : aiMode === 'licenses' ? 'אישורים (יצירת אישורים בלי קובץ מצורף)' : 'משימות'} נקראים קבצי אקסל, וורד עם טבלה או CSV בשרת בלי AI, וכל שורה דורשת אישור. PDF או תמונה נשלחים ל-Claude רק אחרי אישור מפורש (עד 20 שורות), וכל שורה עוברת בדיקה בשרת.` : 'צרפו קובץ ובחרו לאיזה נושא הוא שייך. הקובץ לא נקרא עד שבוחרים נושא.'}</small>`;
+    ap.innerHTML = `<label class="secondary ai-doc-pick" for="aiAttachFile"><span>צירוף קובץ</span></label><input type="file" id="aiAttachFile" class="ai-doc-input" accept=".xlsx,.docx,.csv,.tsv,.txt,application/pdf,image/jpeg,image/png,image/webp"><small class="muted">${aiMode === 'tasks' || aiMode === 'team' || aiMode === 'licenses' ? `בלשונית ${aiMode === 'team' ? 'צוות' : aiMode === 'licenses' ? 'אישורים (יצירת אישורים בלי קובץ מצורף)' : 'משימות'} נקראים קבצי אקסל, וורד עם טבלה או CSV בשרת בלי AI, וכל שורה דורשת אישור. PDF או תמונה נשלחים ל-Claude רק אחרי אישור מפורש (עד 20 שורות), וכל שורה עוברת בדיקה בשרת.` : 'צרפו קובץ ובחרו לאיזה נושא הוא שייך. המערכת מנסה לזהות את סוג הקובץ בלי לשלוח אותו ל-Claude. קריאה חיצונית דורשת אישור נפרד.'}</small>`;
     form.parentElement.insertBefore(ap, form);
     if (aiRouteFile && aiRouteFile.owner !== aiPreOwner()) aiRouteFile = null;
     if (aiRouteFile && !['tasks', 'team', 'licenses'].includes(aiMode)) {
       // One assistant for every file: the user picks the topic here, then the existing flow for that topic takes over (same checks, same approval cards and password).
       const rf = aiRouteFile.file; const isDoc = /\.(pdf|jpe?g|png|webp)$/i.test(rf.name); const admin = state.user?.role === 'Admin';
-      const opts = [['single', 'אישור או תעודה בודדת', isDoc], ['licenses', 'טבלת אישורים', true, true], ['tasks', 'משימות', true], ['team', 'צוות', true, true], ['branches', 'סניפים', true, true], ['agreements', 'מסמך להסכם שכירות', isDoc, true]].filter(([, , ok2, adminOnly]) => ok2 && (!adminOnly || admin));
+      const opts = [['history', 'בדיקה מקומית של דוח שיקים או שכירות', !isDoc || /\.pdf$/i.test(rf.name), true], ['single', 'אישור או תעודה בודדת', isDoc], ['licenses', 'טבלת אישורים', true, true], ['tasks', 'משימות', true], ['team', 'צוות', true, true], ['branches', 'סניפים', true, true], ['agreements', 'מסמך להסכם שכירות', isDoc, true]].filter(([, , ok2, adminOnly]) => ok2 && (!adminOnly || admin));
       const card = document.createElement('div'); card.className = 'ai-action'; card.id = 'aiRouteCard';
       if (aiRouteFile.classifying) { card.innerHTML = `<strong>קורא את <bdi dir="ltr">${esc(rf.name)}</bdi> כדי לזהות את סוג המסמך…</strong>`; ap.appendChild(card); }
       else {
       card.innerHTML = `<strong>לאיזה נושא הקובץ <bdi dir="ltr">${esc(rf.name)}</bdi>?</strong><div class="muted">${aiRouteFile.note ? esc(aiRouteFile.note) : 'לא זיהיתי את סוג המסמך.'} בחרו את הנושא, ואחריו יופיעו הבדיקות והאישורים של אותו נושא.</div><div class="ai-pick">${opts.map(([k, label]) => `<button type="button" class="secondary" data-route="${k}">${esc(label)}</button>`).join(' ')} <button type="button" class="secondary" data-route="cancel">ביטול</button></div>`;
       ap.appendChild(card);
-      card.querySelectorAll('[data-route]').forEach((bt) => { bt.onclick = () => { const k = bt.dataset.route; const f2 = aiRouteFile.file; const h2 = aiRouteFile.hint || ''; aiRouteFile = null; if (k === 'cancel') return renderAi(); if (k === 'single') { renderAi(); return licenseForm(null, state.types, f2, false, h2); } aiRouteRun = { file: f2, mode: k }; aiMode = k; renderAi(); }; });
+      card.querySelectorAll('[data-route]').forEach((bt) => { bt.onclick = () => { const k = bt.dataset.route; const f2 = aiRouteFile.file; const h2 = aiRouteFile.hint || ''; aiRouteFile = null; if (k === 'cancel') return renderAi(); if (k === 'history') return aiHistoryPreview(f2); if (k === 'single') { renderAi(); return licenseForm(null, state.types, f2, false, h2); } aiRouteRun = { file: f2, mode: k }; aiReturnToChatAfterUpload = true; aiMode = k; renderAi(); }; });
       }
     }
     if (aiPre && aiPre.mode === aiMode) aiPreCard(ap, aiPre.endpoint);
@@ -698,6 +744,7 @@ const renderAi = (pending = false) => {
   const aiContext = () => {
     const out = [];
     for (const m of aiChat.slice(0, -1)) {
+      if (m.localOnly) continue;
       if (m.role === 'user' && m.text) out.push({ role: 'user', text: String(m.text).slice(0, 1500) });
       else if (m.role === 'error' && m.text) out.push({ role: 'assistant', text: `[שגיאה] ${m.text}`.slice(0, 600) });
       else if (m.role === 'assistant') {
@@ -726,24 +773,59 @@ const renderAi = (pending = false) => {
       if (mode === 'tasks' || mode === 'rent' || mode === 'misc' || mode === 'branches' || mode === 'team' || mode === 'agreements' || mode === 'authorities' || mode === 'licenses' || mode === 'notifications' || mode === 'groups') { const r = await api(mode === 'groups' ? '/api/ai/payment-groups/propose' : mode === 'notifications' ? '/api/ai/notifications/propose' : mode === 'licenses' ? '/api/ai/licenses/propose' : mode === 'authorities' ? '/api/ai/authorities/propose' : mode === 'misc' ? '/api/ai/misc/propose' : mode === 'rent' ? '/api/ai/rent/propose' : mode === 'agreements' ? '/api/ai/agreements/propose' : mode === 'team' ? '/api/ai/team/propose' : mode === 'branches' ? '/api/ai/branches/propose' : '/api/ai/tasks/propose', { method: 'POST', body: JSON.stringify({ prompt }) }); aiChat.push({ role: 'assistant', via, text: r.summary || (r.actions.length ? '' : 'לא נמצאה פעולה מתאימה.'), proposal: r, done: {} }); }
       else if (mode === 'reports') { const pc = aiPendingClarify; aiPendingClarify = null; const r = await api('/api/ai/reports/ask', { method: 'POST', body: JSON.stringify({ prompt, history: aiContext(), ...(pc ? { clarify: pc } : {}) }) }); const summaryText = r.summary ? `\nסה״כ: ${money(r.summary.total)}${(r.summary.groups || []).length ? `\nפירוט לפי סניף:\n` + r.summary.groups.map((g) => `• ${g.name}: ${money(g.total)} (${g.count} תשלומים)`).join('\n') : ''}` : ''; const csvRows = r.report && r.count ? [...r.rows, ...((r.summary?.groups || []).map((g) => ({ summary: `סיכום: ${g.name}`, amount: g.total }))), ...(r.summary ? [{ summary: 'סה״כ', amount: r.summary.total }] : [])] : null; const line = (x) => Object.entries(x).filter(([k, v]) => k !== 'fileLicenseId' && v).map(([, v]) => v).join(' · '); aiChat.push({ role: 'assistant', via, clarify: r.clarify || null, files: (r.rows || []).filter((x) => x.fileLicenseId).map((x) => ({ id: x.fileLicenseId, label: [x.branch, x.type].filter(Boolean).join(' · ') })), csv: csvRows ? { rows: csvRows, title: r.title } : null, print: r.report && r.count ? { title: r.title, note: r.note || '', summary: r.summary || null, rows: r.rows } : null, exportAll: r.report === 'team_overview' && state.user?.role === 'Admin' && r.total > r.count ? { params: r.exportParams || {}, total: r.total, endpoint: '/api/ai/reports/export-team', noun: 'משתמשים' } : (['licenses_missing', 'licenses_all', 'licenses_history', 'licenses_no_file', 'licenses_expiring', 'licenses_expired'].includes(r.report) && r.total > r.count && r.exportParams ? { params: r.exportParams, total: r.total, endpoint: '/api/ai/reports/export-licenses', noun: 'אישורים' } : null), text: r.report ? `${r.title}${r.days ? ` (${r.days} ימים)` : ''}${summaryText}${r.note ? `\nהערה: ${r.note}` : ''}${(r.filters || []).length ? `\nסינון: ${r.filters.join(' · ')}` : ''}${r.branchFilter ? `\nסינון לפי סניף: ${r.branchFilter}` : ''}${r.typeFilter ? `\nסינון לפי סוג אישור: ${r.typeFilter}` : ''}${r.count ? `\nמספר שורות בדוח: ${r.count}${r.total > r.count ? ` (מוצגות ${r.count} מתוך ${r.total}, הדוח מוגבל ל-${r.count} שורות)` : ''}\n` + r.rows.map((x) => '• ' + line(x)).join('\n') : '\nלא נמצאו נתונים בדוח הזה.'}` : r.message }); }
   };
+  const applyTaskReference = async (task, request) => {
+    const gen = sessionGen;
+    try {
+      const proposal = await api('/api/ai/tasks/referenced-proposal', { method: 'POST', body: JSON.stringify({ id: task.id, version: task.version, action: request.action, date: request.date, time: request.time, relative: request.relative }) });
+      if (gen !== sessionGen) return;
+      aiChat.push({ role: 'assistant', localOnly: true, text: 'בדקו את השינוי לפני אישור:', taskSource: true, proposal, done: {} });
+    } catch (error) {
+      if (gen === sessionGen) aiChat.push({ role: 'error', localOnly: true, text: error.message, taskSource: true });
+    }
+  };
+  const listTasksInChat = async (request = null) => {
+    const gen = sessionGen;
+    const list = await api('/api/ai/tasks/conversation');
+    if (gen !== sessionGen) return;
+    const tasks = list.tasks || [];
+    const text = !tasks.length ? 'אין משימות פתוחות שפתחתם או שהוקצו לכם.' : request ? 'לא ברור לאיזו משימה התכוונתם. בחרו משימה לפי השם שלה.' : 'משימות פתוחות שפתחתם או שהוקצו לכם, לפי הרשומות במסך משימות:';
+    aiChat.push({ role: 'assistant', localOnly: true, text: `${text}${list.truncated ? ' מוצגות עד 20 משימות; הרשימה המלאה במסך משימות.' : ''}`, taskList: tasks, taskListTruncated: list.truncated, taskSource: true, ...(request ? { taskChoice: request } : {}) });
+  };
   const send = async (text) => {
     const prompt = text.trim(); if (!prompt) return;
     aiKeepFocus = document.activeElement === box; box.value = '';
-    aiChat.push({ role: 'user', text: prompt }); renderAi(true);
+    const originSession = sessionGen;
+    const taskIntent = taskConversation(prompt, state.user?.role);
+    const previous = aiChat.at(-1);
+    aiChat.push({ role: 'user', text: prompt, localOnly: Boolean(taskIntent) }); renderAi(true);
     try {
+      if (taskIntent) {
+        if (taskIntent.kind === 'help' || taskIntent.kind === 'clarify') aiChat.push({ role: 'assistant', localOnly: true, taskSource: true, text: taskIntent.text });
+        else if (taskIntent.kind === 'list') await listTasksInChat();
+        else {
+          // Only resolve relative to the immediately preceding task list. Never
+          // fall back to an older list across topics or to the latest database row.
+          const list = previous?.taskList || [];
+          const index = taskIntent.ordinal === -1 ? list.length - 1 : (taskIntent.ordinal || 1) - 1;
+          if (list[index] && !(taskIntent.ordinal === -1 && previous.taskListTruncated) && (taskIntent.ordinal !== null || list.length === 1)) await applyTaskReference(list[index], taskIntent);
+          else await listTasksInChat(taskIntent);
+        }
+        if (originSession === sessionGen && state.page === 'ai') renderAi(); return;
+      }
       // Automatic mode: the page works out which flow the request belongs to and calls that flow's endpoint. Cards, approval and password stay inline.
-      let mode = aiMode; let via = ''; let fallbackMode = '';
+      let mode = aiReturnToChatAfterUpload ? 'chat' : aiMode; let via = ''; let fallbackMode = '';
       // The assistant asked "which type did you mean?" in its last message: a short, non-request reply answers it (one name, or "all of them") and goes back to the reports flow with that question.
-      const lastA = [...aiChat].slice(0, -1).reverse().find((m) => m.role === 'assistant');
+      const lastA = [...aiChat].slice(0, -1).reverse().find((m) => m.role === 'assistant' && !m.localOnly);
       aiPendingClarify = lastA?.clarify && aiChat.slice(0, -1).at(-1) === lastA && prompt.length <= 60 && routeAiPrompt(prompt, { admin: state.user?.role === 'Admin' }).kind !== 'mode' ? lastA.clarify : null;
       if (aiPendingClarify) { mode = 'reports'; via = AI_MODE_LABEL.reports || ''; }
       if (mode === 'chat') {
         const rt = routeAiPrompt(prompt, { admin: state.user?.role === 'Admin' });
         if (rt.kind === 'approval-word') { const pend = aiChat.some((m) => m.proposal && m.proposal.actions.some((a, i) => !(m.done && m.done[i]))); aiChat.push({ role: 'assistant', text: pend ? 'לאישור לחצו על "אישור ושמירה" בכרטיס ההצעה למעלה (ואם נדרש, יוצג שדה סיסמה). אני לא מבצע שינוי לפי הודעת טקסט.' : 'אין כרגע הצעה שממתינה לאישור.' }); renderAi(); return; }
+        if (rt.kind === 'explain') { aiChat.push({ role: 'assistant', text: rt.text }); renderAi(); return; }
         if (rt.kind === 'choices') { await showChoices(rt.list); renderAi(); return; }
         if (rt.kind === 'admin-only') { aiChat.push({ role: 'assistant', text: `הפעולה הזו (${AI_MODE_LABEL[rt.mode]}) זמינה למנהלים בלבד.` }); renderAi(); return; }
         // First message with a clear request goes straight to its flow. Once there is a conversation, the model reads it first so follow-ups, references and repeats are understood.
-        const hasContext = aiChat.slice(0, -1).some((m) => m.role === 'user' || m.role === 'assistant');
+        const hasContext = aiChat.slice(0, -1).some((m) => !m.localOnly && (m.role === 'user' || m.role === 'assistant'));
         if (rt.kind === 'mode') { fallbackMode = rt.mode; if (!hasContext) mode = rt.mode; else mode = 'converse'; }
         else if (rt.kind === 'unclear' && !hasContext) { try { const c = await api('/api/ai/route', { method: 'POST', body: JSON.stringify({ prompt, candidates: rt.candidates }) }); if (c && rt.candidates.includes(c.mode)) mode = c.mode; } catch { /* stay in chat */ } if (mode === 'chat') mode = 'converse'; }
         else mode = 'converse';
@@ -762,13 +844,100 @@ const renderAi = (pending = false) => {
         }
       } else await runFlow(mode, prompt, via);
     }
-    catch (error) { aiChat.push({ role: 'error', text: error.message }); }
-    renderAi();
+    catch (error) { if (originSession === sessionGen) aiChat.push({ role: 'error', localOnly: Boolean(taskIntent), text: error.message }); }
+    if (originSession === sessionGen && state.page === 'ai') renderAi();
   };
   form.onsubmit = (e) => { e.preventDefault(); send(box.value); };
   box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', { cancelable: true })); } };
   box.oninput = () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 140) + 'px'; };
-  app.querySelectorAll('[data-aimode]').forEach((b2) => b2.onclick = () => { aiMode = b2.dataset.aimode; renderAi(); });
+  app.querySelectorAll('[data-aimode]').forEach((b2) => b2.onclick = () => { aiReturnToChatAfterUpload = false; aiMode = b2.dataset.aimode; renderAi(); });
+  app.querySelectorAll('[data-external-consent]').forEach((panel) => {
+    const m = aiChat[Number(panel.dataset.externalConsent)];
+    const checkbox = panel.querySelector('[data-external-check]'); const send = panel.querySelector('[data-external-send]');
+    checkbox.onchange = () => { send.disabled = !checkbox.checked; };
+    panel.querySelector('[data-external-cancel]').onclick = () => { aiExternalData.delete(m); m.text = 'בוטל. הקובץ לא נשלח לשירות חיצוני.'; renderAi(); };
+    send.onclick = async () => {
+      const data = aiExternalData.get(m);
+      if (!checkbox.checked || !data || data.owner !== aiPreOwner() || data.gen !== sessionGen) return;
+      aiExternalData.delete(m); m.text = 'קורא את הקובץ לאחר אישור…'; renderAi(true);
+      try {
+        const hash = await aiPreHash(data.file);
+        if (data.gen !== sessionGen || data.owner !== aiPreOwner()) return;
+        if (!hash) throw new Error('לא ניתן לאמת את הקובץ לפני שליחה. הקובץ לא נשלח.');
+        const fd = new FormData(); fd.append('file', data.file); fd.append('consentExternal', 'true'); fd.append('externalFileSha256', hash);
+        const r = await api(data.endpoint, { method: 'POST', body: fd });
+        if (data.gen !== sessionGen || data.owner !== aiPreOwner()) return;
+        m.text = r.summary || ''; m.proposal = r; m.done = {};
+      } catch (error) {
+        if (data.gen !== sessionGen || data.owner !== aiPreOwner()) return;
+        m.text = error.status === 0 ? 'לא ניתן לאמת אם הקריאה הושלמה. אפשר לנסות שוב עם אישור חדש.' : error.message;
+        if (error.status === 0) aiRetry = data;
+      }
+      if (state.page === 'ai') renderAi();
+    };
+  });
+  app.querySelectorAll('[data-task-conv-source]').forEach((button) => { button.onclick = () => { state.page = 'tasks'; state.branchId = null; state.taskScope = 'mine'; render(); }; });
+  app.querySelectorAll('[data-task-conv-pick]').forEach((button) => { button.onclick = async () => {
+    const [i, n] = button.dataset.taskConvPick.split(':').map(Number); const m = aiChat[i];
+    if (!m?.taskChoice || !m.taskList[n] || m !== aiChat.at(-1)) return;
+    const task = m.taskList[n]; const intent = m.taskChoice; m.taskChoice = null;
+    aiChat.push({ role: 'user', localOnly: true, text: `בחרתי: ${task.title}` }); renderAi(true);
+    await applyTaskReference(task, intent); if (state.page === 'ai') renderAi();
+  }; });
+  app.querySelectorAll('[data-history-supplier-confirm]').forEach((button) => { button.onclick = async () => {
+    const key = button.dataset.historySupplierConfirm; const [i, row] = key.split(':').map(Number);
+    const m = aiChat[i]; const gen = sessionGen; const item = m?.historyReview?.supplierProposals?.find(r => r.row === row);
+    const password = app.querySelector(`[data-history-supplier-password="${key}"]`)?.value;
+    if (!item?.batchId || m.historyBusy || m.supplierResults?.[row]) return;
+    if (!password) { toast('הזינו סיסמה לפני אישור.', 'warning'); return; }
+    m.historyBusy = true; m.historyError = ''; renderAi();
+    let committing = false;
+    try {
+      const id = item.batchId; const rows = [row];
+      const grant = await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password, action: 'ai:history', scope: historicalScope(id, rows) }) });
+      if (gen !== sessionGen) return;
+      committing = true;
+      const saved = await api(`/api/ai/history/${id}/confirm`, { method: 'POST', body: JSON.stringify({ rows }), headers: { 'X-Step-Up': grant.stepUpToken } });
+      if (gen === sessionGen) (m.supplierResults ||= {})[row] = saved.result[0].message;
+    } catch (err) {
+      if (gen !== sessionGen) return;
+      if (committing) (m.supplierResults ||= {})[row] = 'לא ניתן לאמת את השמירה. בדקו לפני ניסיון נוסף.';
+      else m.historyError = err.message;
+    } finally { m.historyBusy = false; if (gen === sessionGen && state.page === 'ai') renderAi(); }
+  }; });
+  app.querySelectorAll('[data-history-book-apply]').forEach((button) => { button.onclick = async () => {
+    const i = Number(button.dataset.historyBookApply); const m = aiChat[i];
+    const selected = app.querySelector(`[data-history-book="${i}"]`)?.value;
+    if (!selected || !m?.historyFile || m.historyBusy || m.historyLocked) return;
+    m.historyBusy = true; m.selectedRows = []; m.historyError = '';
+    await aiHistoryPreview(m.historyFile, selected, m);
+    m.historyBusy = false; if (state.page === 'ai') renderAi();
+  }; });
+  app.querySelectorAll('[data-history-row]').forEach((box) => { box.onchange = () => {
+    const m = aiChat[Number(box.closest('[data-history-review]').dataset.historyReview)];
+    const id = Number(box.dataset.historyRow); const rows = new Set(m.selectedRows || []);
+    if (box.checked) rows.add(id); else rows.delete(id); m.selectedRows = [...rows];
+  }; });
+  app.querySelectorAll('[data-history-confirm]').forEach((button) => { button.onclick = async () => {
+    const i = Number(button.dataset.historyConfirm); const m = aiChat[i]; const gen = sessionGen;
+    if (!m?.historyReview?.canConfirm || m.historyBusy || m.historyResult || m.historyLocked) return;
+    const rows = [...(m.selectedRows || [])]; const password = app.querySelector(`[data-history-password="${i}"]`)?.value;
+    if (!rows.length || !password) { toast('סמנו שורות והזינו סיסמה לפני שמירה.', 'warning'); return; }
+    const id = m.historyReview.batchId; m.historyBusy = true; m.historyError = ''; renderAi();
+    let committing = false;
+    try {
+      const grant = await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password, action: 'ai:history', scope: historicalScope(id, rows) }) });
+      if (gen !== sessionGen) return;
+      committing = true;
+      const saved = await api(`/api/ai/history/${id}/confirm`, { method: 'POST', body: JSON.stringify({ rows }), headers: { 'X-Step-Up': grant.stepUpToken } });
+      if (gen !== sessionGen) return;
+      m.historyResult = saved.result;
+    } catch (err) {
+      if (gen !== sessionGen) return;
+      if (committing) m.historyLocked = true;
+      m.historyError = committing ? 'לא ניתן לאמת את השמירה. בדקו מה נשמר לפני ניסיון נוסף.' : err.message;
+    } finally { m.historyBusy = false; if (gen === sessionGen && state.page === 'ai') renderAi(); }
+  }; });
   app.querySelectorAll('[data-dismiss]').forEach((b2) => b2.onclick = () => { const [mi, ai] = b2.dataset.dismiss.split(':').map(Number); const m = aiChat[mi]; if (!m.done[ai]?.ok && !m.done[ai]?.busy) { m.done[ai] = { dismissed: true }; renderAi(); } });
   app.querySelectorAll('[data-openlic]').forEach((b2) => b2.onclick = () => openLicenseFile(b2.dataset.openlic));
   app.querySelectorAll('[data-aiexportall]').forEach((b3) => b3.onclick = async () => { const m = aiChat[Number(b3.dataset.aiexportall)]; if (!m?.exportAll) return; try { const r = await api(m.exportAll.endpoint, { method: 'POST', body: JSON.stringify(m.exportAll.params) }); exportRowsCsv({ rows: r.rows, title: m.csv?.title || (m.exportAll.noun === 'אישורים' ? 'אישורים' : 'צוות') }); aiChat.push({ role: 'assistant', text: r.capped ? `יוצאו ${r.count} ${m.exportAll.noun} מתוך ${r.total} (המגבלה ${r.cap}). צמצמו את הסינון כדי לייצא את השאר.` : `יוצאו כל ${r.count} ה${m.exportAll.noun === 'אישורים' ? 'אישורים' : 'משתמשים'} בסינון.` }); } catch (error) { aiChat.push({ role: 'error', text: error.message }); } renderAi(); });
@@ -982,7 +1151,7 @@ const licenseTypeForm = (branch = null) => {
   const m = modal('סוג אישור חדש', `<form id="typeForm" class="form-grid"><p class="muted">הסוג יוצג ברשימת האישורים של הסניפים שבחרתם.</p><label>שם סוג האישור<input name="name" required maxlength="100" placeholder="לדוגמה: אישור כיבוי אש"></label><label>הערה (לא חובה)<input name="description" maxlength="300"></label>${scope}<button class="primary">שמירת סוג אישור</button></form>`);
   m.wrap.querySelector('form').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.currentTarget); const value = f.get('scope'); try { await api('/api/license-types', { method: 'POST', body: JSON.stringify({ name: f.get('name'), description: f.get('description'), branchId: value === 'all' ? null : (value === 'branch' ? branch._id : value) }) }); m.close(); toast('סוג האישור נוסף', 'success'); await loadApp(); if (state.branchId) await renderBranch(); } catch (error) { toast(error.message, 'danger'); } };
 };
-const licenseForm = (selectedBranch = null, availableTypes = state.types, prefillFile = null, autoRead = false, hintText = '') => {
+const licenseForm = (selectedBranch = null, availableTypes = state.types, prefillFile = null, _autoRead = false, hintText = '') => {
   const branchOptions = selectedBranch ? `<option value="${selectedBranch._id}">${esc(selectedBranch.name)}</option>` : state.branches.map((b) => `<option value="${b._id}">${esc(b.name)}</option>`).join('');
   const initialTypes = selectedBranch ? availableTypes : availableTypes.filter((t) => !t.branchId);
   const m = modal('העלאת אישור שהתקבל', `<form id="licenseForm" class="form-grid"><label>סניף<select name="branchId" required>${branchOptions}</select></label><label>סוג אישור<select name="licenseTypeId" required>${initialTypes.map((t) => `<option value="${t._id}">${esc(t.name)}</option>`).join('')}</select></label><div class="two-col"><label>תאריך תחילת תוקף<input name="issueDate" type="date" required></label><label>תאריך פקיעה<input name="expiryDate" type="date" required></label></div><p class="inline-hint">תאריך הפקיעה ממולא אוטומטית לפי תקופת האישור שבשם הסוג - אפשר לשנות אותו ידנית לפי המסמך.</p><label class="file-field">מסמך (PDF או תמונה)<input name="file" type="file" accept=".pdf,image/*"><small>עד 15MB. בהעלאת חידוש, האישור הקודם יישמר בהיסטוריה.</small></label>${state.user.aiEnabled ? '<div class="ai-intake" id="aiIntake"><button type="button" class="secondary" id="aiRead" disabled>קרא את המסמך עם AI</button><small id="aiReadHint">בחרו מסמך (PDF או תמונה עד 5MB). הפרטים יוצעו לבדיקה בלבד.</small></div><label class="check-row" id="aiConfirmRow" hidden><input type="checkbox" id="aiConfirm"> בדקתי את הפרטים מול המסמך</label>' : ''}<label class="check-field"><input type="checkbox" name="deleteOldFile" value="true"> מחק גם את המסמך של האישור המוחלף, אם קיים (ללא סימון הוא נשמר בהיסטוריה)</label><button class="primary" ${initialTypes.length ? '' : 'disabled'}>שמירת אישור</button>${initialTypes.length ? '' : '<p class="inline-hint">קודם הגדירו סוג אישור לסניף הזה.</p>'}</form>`);
@@ -1019,15 +1188,29 @@ const licenseForm = (selectedBranch = null, availableTypes = state.types, prefil
   if (aiBtn) {
     const fileInput = m.wrap.querySelector('[name="file"]'); const hint = m.wrap.querySelector('#aiReadHint'); const confirmRow = m.wrap.querySelector('#aiConfirmRow'); const confirmBox = m.wrap.querySelector('#aiConfirm');
     const badge = (input, text, kind) => { input.closest('label')?.querySelector('.ai-badge')?.remove(); const b = document.createElement('small'); b.className = `ai-badge ${kind}`; b.textContent = text; input.closest('label')?.appendChild(b); };
-    fileInput.addEventListener('change', () => { aiBtn.disabled = !fileInput.files[0]; });
-    if (prefillFile) { try { const dt = new DataTransfer(); dt.items.add(prefillFile); try { fileInput.files = dt.files; } catch (assignError) { Object.defineProperty(fileInput, 'files', { value: dt.files, configurable: true }); } aiBtn.disabled = false; hint.textContent = autoRead ? 'קורא את המסמך…' : 'הקובץ צורף לטופס. לחצו על "קרא את המסמך עם AI" כדי שיקרא אותו. בלי AI אפשר למלא ידנית והקובץ יישמר עם האישור.'; if (autoRead) setTimeout(() => { if (document.body.contains(aiBtn) && !aiBtn.disabled) aiBtn.click(); }, 0); } catch (error) { /* manual attach */ } }
+    const external = document.createElement('div'); external.className = 'ai-review ai-license-external';
+    external.innerHTML = '<div>קריאת AI שולחת ל-Claude (Anthropic) את הקובץ המלא, שמו, הערה שצורפה להעלאה (אם יש), סוגי אישורים, ושמות, כתובות, טלפונים ושמות מנהלים של סניפים שיש לכם גישה אליהם. אפשר למלא ידנית בלי לשלוח.</div><div><bdi data-license-external-name></bdi></div><label class="check-row"><input type="checkbox" data-license-external><span>אני מאשר/ת שליחה של הקובץ הזה ל-Anthropic.</span></label>';
+    aiBtn.before(external);
+    const consentBox = external.querySelector('[data-license-external]');
+    let bound = null; let revision = 0; let busy = false;
+    const reset = () => { revision++; busy = false; aiBtn.textContent = 'קרא את המסמך עם AI'; bound = fileInput.files[0] || null; consentBox.checked = false; aiBtn.disabled = true; external.hidden = !bound; external.querySelector('[data-license-external-name]').textContent = bound?.name || ''; };
+    fileInput.addEventListener('change', reset);
+    consentBox.onchange = () => { aiBtn.disabled = busy || !consentBox.checked || !bound; };
+    if (prefillFile) { try { const dt = new DataTransfer(); dt.items.add(prefillFile); try { fileInput.files = dt.files; } catch { Object.defineProperty(fileInput, 'files', { value: dt.files, configurable: true }); } hint.textContent = 'הקובץ צורף. אפשר למלא ידנית או לאשר קריאת AI.'; } catch { /* manual attach */ } }
+    reset();
     aiBtn.onclick = async () => {
-      let file = fileInput.files[0]; if (!file) return; file = await memFile(file); if (!file) return toast('לא ניתן לקרוא את הקובץ מהמכשיר. בחרו אותו שוב.', 'danger');
+      const selected = fileInput.files[0]; const gen = sessionGen; const rev = revision;
+      const current = () => gen === sessionGen && rev === revision && selected === fileInput.files[0] && document.body.contains(aiBtn);
+      if (busy || !consentBox.checked || !selected || selected !== bound) return;
+      busy = true; aiBtn.disabled = true; consentBox.checked = false;
+      const file = await memFile(selected); const hash = file && await aiPreHash(file);
+      if (!current()) return;
+      if (!hash) { busy = false; aiBtn.disabled = !consentBox.checked; return toast('לא ניתן לאמת את הקובץ לפני שליחה. הקובץ לא נשלח.', 'danger'); }
       const names = [...new Set([...typeSelect.options].map((o) => o.textContent).concat((state.types || []).map((t) => t.name)))].slice(0, 40);
-      const fd = new FormData(); fd.append('file', file); fd.append('typeNames', JSON.stringify(names)); fd.append('fileName', file.name); if (hintText) fd.append('hint', hintText);
+      const fd = new FormData(); fd.append('file', file); fd.append('typeNames', JSON.stringify(names)); fd.append('fileName', file.name); fd.append('consentExternal', 'true'); fd.append('externalFileSha256', hash); if (hintText) fd.append('hint', hintText);
       aiBtn.disabled = true; aiBtn.textContent = 'קורא את המסמך…';
       try {
-        const r = await api('/api/ai/license-extract', { method: 'POST', body: fd }); aiProposalId = r.proposalId || '';
+        const r = await api('/api/ai/license-extract', { method: 'POST', body: fd }); if (!current()) return; aiProposalId = r.proposalId || '';
         const unclear = new Set(r.unclear || []);
         // Branch suggestion from details in the document (address, street, city, phone, name...). One candidate is preselected and labelled;
         // several candidates are listed as buttons and nothing is picked. Types are reloaded for the chosen branch so its own types can be picked.
@@ -1035,12 +1218,14 @@ const licenseForm = (selectedBranch = null, availableTypes = state.types, prefil
         const cands = selectedBranch ? [] : (r.suggestedBranches || []).filter((c) => [...branchSel.options].some((o) => o.value === c.id));
         const why = (c) => (c.by === 'model' ? `לפי: ${c.evidence}` : c.by === 'address' ? 'לפי הכתובת במסמך' : 'לפי השם במסמך');
         const chooseBranch = async (c) => {
+          if (!current()) return;
           branchSel.value = c.id;
-          try { const bt = await api(`/api/license-types?branchId=${c.id}`); const keep = typeSelect.selectedOptions[0]?.textContent; typeSelect.innerHTML = bt.map((t) => `<option value="${t._id}">${esc(t.name)}</option>`).join(''); const again = [...typeSelect.options].find((o) => o.textContent === (r.licenseType || keep)); if (again) typeSelect.value = again.value; m.wrap.querySelector('button.primary').disabled = !bt.length; autofillExpiry(); } catch (error) { toast(error.message, 'danger'); }
+          try { const bt = await api(`/api/license-types?branchId=${c.id}`); if (!current()) return; const keep = typeSelect.selectedOptions[0]?.textContent; typeSelect.innerHTML = bt.map((t) => `<option value="${t._id}">${esc(t.name)}</option>`).join(''); const again = [...typeSelect.options].find((o) => o.textContent === (r.licenseType || keep)); if (again) typeSelect.value = again.value; m.wrap.querySelector('button.primary').disabled = !bt.length; autofillExpiry(); } catch (error) { toast(error.message, 'danger'); }
+          if (!current()) return;
           badge(branchSel, `הוצע על ידי AI · ${why(c)} · לבדיקה`, 'proposed');
         };
         let candBox = m.wrap.querySelector('#aiBranchCands'); if (candBox) candBox.remove();
-        if (cands.length === 1) await chooseBranch(cands[0]);
+        if (cands.length === 1) { await chooseBranch(cands[0]); if (!current()) return; }
         else if (cands.length > 1) {
           candBox = document.createElement('div'); candBox.id = 'aiBranchCands'; candBox.className = 'muted';
           candBox.innerHTML = `<div>כמה סניפים יכולים להתאים, בחרו את הנכון:</div>${cands.map((c, k) => `<button type="button" class="secondary" data-cand="${k}">${esc(c.name)} <small>${esc(why(c))}</small></button>`).join(' ')}`;
@@ -1062,8 +1247,8 @@ const licenseForm = (selectedBranch = null, availableTypes = state.types, prefil
         }
         hint.textContent = [r.documentBranch ? `במסמך מופיע: ${r.documentBranch}. זה טקסט מהמסמך בלבד, ודאו בעצמכם שזה הסניף שנבחר.` : 'במסמך לא זוהה שם מעון או סניף. בחרו את הסניף ידנית.', r.note || '', 'השדות המסומנים הם הצעה בלבד. שום דבר לא נשמר עד שתאשרו ותשמרו.'].filter(Boolean).join(' ');
         confirmRow.hidden = false; confirmBox.checked = false;
-      } catch (error) { toast(error.message, 'danger'); }
-      aiBtn.textContent = 'קרא את המסמך עם AI'; aiBtn.disabled = !fileInput.files[0];
+      } catch (error) { if (!current()) return; toast(error.message, 'danger'); }
+      busy = false; aiBtn.textContent = 'קרא את המסמך עם AI'; aiBtn.disabled = !consentBox.checked || !fileInput.files[0];
     };
     m.wrap.querySelector('form').addEventListener('submit', (e) => { if (!confirmRow.hidden && !confirmBox.checked) { e.preventDefault(); e.stopImmediatePropagation(); toast('סמנו שבדקתם את הפרטים מול המסמך לפני השמירה', 'warning'); return; } if (aiProposalId && !confirmRow.hidden) { const hf = (n, v) => { let i = m.wrap.querySelector(`input[name="${n}"][type="hidden"]`); if (!i) { i = document.createElement('input'); i.type = 'hidden'; i.name = n; m.wrap.querySelector('form').appendChild(i); } i.value = v; }; hf('aiProposalId', aiProposalId); hf('aiConfirmed', 'true'); } }, true);
   }

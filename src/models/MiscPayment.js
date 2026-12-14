@@ -15,10 +15,16 @@ const miscPaymentSchema = new mongoose.Schema({
   amount: { type: Number, required: true, min: 0 },
   dueDate: { type: Date, required: true },
   description: { type: String, default: '' },
+  checkNumber: { type: String },
+  checkAccount: { type: String },
+  checkKey: { type: String },
+  historicalImport: { type: mongoose.Schema.Types.Mixed },
   status: { type: String, enum: ['Pending', 'Handed', 'Cleared', 'Cancelled'], default: 'Pending', index: true },
   paidAt: { type: Date, default: null },
   clearedAt: { type: Date, default: null },
   lastEditedAt: { type: Date, default: null },
 }, { timestamps: true });
+
+// The historical check-key index is installed only by a separately approved migration.
 
 export default mongoose.model('MiscPayment', miscPaymentSchema);

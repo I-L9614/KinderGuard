@@ -45,6 +45,9 @@ export const routeAiPrompt = (text, { admin = false } = {}) => {
   const t = String(text || '').trim();
   if (!t) return { kind: 'chat' };
   if (APPROVE.test(t)) return { kind: 'approval-word' };
+  if (/למה.*לא.*(קיבלתי|הגיע|קיבלנו).*התרא/.test(t)) return { kind: 'explain', text: 'אפשר לבדוק את ההתראות הפתוחות בדוח, אבל הוא לא מוכיח שהודעה נשלחה או הוצגה בטלפון. להגדרות ההתראות פתחו הגדרות › ההתראות שלי.' };
+  if (/(איפה|איך|היכן).*(הגדר|משנ|משנים|ברירת מחדל).*התרא/.test(t)) return { kind: 'explain', text: 'את העדפות ההתראות משנים במסך הגדרות, תחת ״ההתראות שלי״. כדי לשנות שם משהו, פתחו את המסך; הצ׳אט לא משנה את ההעדפות.' };
+  if (CHANGE.test(t) && /(?:צ[׳'״"]?ק|שיק)/.test(t) && /ספק/.test(t) && !/שכירות|תשלומים?\s+שונ/.test(t)) return { kind: 'mode', mode: 'misc' };
   if (CHOOSE.test(t)) { const hit = CHOICE_TOPICS.find(([, re]) => re.test(t)); if (hit) return { kind: 'choices', list: hit[0] }; }
   const change = CHANGE.test(t); const read = READ.test(t);
   const score = {};

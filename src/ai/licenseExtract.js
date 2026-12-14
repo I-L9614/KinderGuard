@@ -1,3 +1,4 @@
+import { externalFileConsentError } from './externalFileConsent.js';
 import express from 'express';
 import { protect } from '../middleware/authMiddleware.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
@@ -63,6 +64,7 @@ export const createLicenseExtractRouter = ({ client }) => {
     let typeNames;
     try { typeNames = JSON.parse(req.body.typeNames || '[]'); } catch { typeNames = null; }
     if (!Array.isArray(typeNames) || !typeNames.length || typeNames.length > 40 || typeNames.some((t) => typeof t !== 'string' || !t || t.length > 100)) return res.status(400).json({ message: 'רשימת סוגי האישור לא תקינה.' });
+    const consent = externalFileConsentError(req.body, f); if (consent) return res.status(403).json(consent);
     const block = f.mimetype === 'application/pdf'
       ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.buffer.toString('base64') } }
       : { type: 'image', source: { type: 'base64', media_type: f.mimetype, data: f.buffer.toString('base64') } };

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import express from 'express';
@@ -25,7 +26,7 @@ beforeAll(async () => {
 afterAll(async () => { await mongoose.disconnect(); if (mongoServer) await mongoServer.stop(); });
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
-const up = (t, buf, name) => request(app).post('/api/ai/tasks/file-propose').set('Authorization', `Bearer ${t}`).attach('file', buf, name);
+const up = (t, buf, name) => request(app).post('/api/ai/tasks/file-propose').set('Authorization', `Bearer ${t}`).field('consentExternal', 'true').field('externalFileSha256', createHash('sha256').update(buf).digest('hex')).attach('file', buf, name);
 describe('POST /api/ai/tasks/file-propose', () => {
   it('csv rows become server-held create_task proposals, confirm creates the task, no model call', async () => {
     const { u, t } = await mk({ aiEnabled: true }); const b = await Branch.create({ adminId: u._id, name: 'גן שקד' });
@@ -37,7 +38,7 @@ describe('POST /api/ai/tasks/file-propose', () => {
     await request(app).post(`/api/ai/proposals/${r.body.actions[0].proposalId}/confirm`).set('Authorization', `Bearer ${t}`).send({}).expect(200);
     expect(await Task.countDocuments({ adminId: u._id, title: 'לחדש אישור' })).toBe(1);
   });
-  it('pdf and image go straight to the model with no consent step; old formats are refused; users without AI access are refused', async () => {
+  it('approved PDF reaches the model; old formats are refused; users without AI access are refused', async () => {
     const { t } = await mk({ aiEnabled: true }); ask.mockClear();
     for (const n of ['a.pdf']) { const r = await up(t, PDF, n).expect(422); expect(r.body.message).toMatch(/לא נמצאו במסמך/); }
     expect(ask).toHaveBeenCalled();

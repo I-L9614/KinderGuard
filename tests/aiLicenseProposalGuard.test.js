@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import express from 'express';
@@ -28,7 +29,7 @@ beforeAll(async () => {
 }, 600000);
 afterAll(async () => { await mongoose.disconnect(); if (mongoServer) await mongoServer.stop(); });
 
-const read = (t, file) => request(app).post('/api/ai/license-extract').set('Authorization', `Bearer ${t}`).field('consentExternal', 'true').field('typeNames', JSON.stringify(NAMES)).attach('file', file, { filename: 'a.pdf', contentType: 'application/pdf' });
+const read = (t, file) => request(app).post('/api/ai/license-extract').set('Authorization', `Bearer ${t}`).field('consentExternal', 'true').field('externalFileSha256', createHash('sha256').update(file).digest('hex')).field('typeNames', JSON.stringify(NAMES)).attach('file', file, { filename: 'a.pdf', contentType: 'application/pdf' });
 const save = (t, file, f = {}) => { let r = request(app).post('/save').set('Authorization', `Bearer ${t}`); for (const [k, v] of Object.entries(f)) r = r.field(k, v); if (file) r = r.attach('file', file, { filename: 'a.pdf', contentType: 'application/pdf' }); return r; };
 
 describe('AI-assisted license save is server-authorized', () => {

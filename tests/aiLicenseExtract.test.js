@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import express from 'express';
@@ -81,7 +82,7 @@ beforeAll(async () => {
 afterAll(async () => { await mongoose.disconnect(); if (mongoServer) await mongoServer.stop(); });
 
 describe('POST /api/ai/license-extract', () => {
-  const post = (t, consent = true) => { const r = request(app).post('/api/ai/license-extract').set('Authorization', `Bearer ${t}`); return consent ? r.field('consentExternal', 'true') : r; };
+  const post = (t, consent = true) => { const r = request(app).post('/api/ai/license-extract').set('Authorization', `Bearer ${t}`); return consent ? r.field('consentExternal', 'true').field('externalFileSha256', createHash('sha256').update(pdf).digest('hex')) : r; };
   it('401 without login and 403 without aiEnabled, model never called', async () => {
     await request(app).post('/api/ai/license-extract').expect(401);
     const t = await tokenFor(false);
@@ -170,9 +171,9 @@ describe('POST /api/ai/license-extract', () => {
     expect(r5.body.suggestedBranches).toEqual([]);
     expect(String(ask.mock.calls.at(-1)[0].content[1].text)).not.toContain('הדקל');
   });
-  it('no consent flag is needed: the document is read right away', async () => {
+  it('a missing consent flag blocks the model', async () => {
     const t = await tokenFor(true); ask.mockClear();
-    await post(t, false).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(200);
-    expect(ask).toHaveBeenCalledTimes(1);
+    await post(t, false).field('typeNames', JSON.stringify(NAMES)).attach('file', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }).expect(403);
+    expect(ask).not.toHaveBeenCalled();
   });
 });

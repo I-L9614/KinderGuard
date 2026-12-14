@@ -68,7 +68,7 @@ describe('POST /api/ai/licenses/file-propose and create_license', () => {
     const g = 'סניף,סוג אישור,תאריך הנפקה,תאריך תפוגה\nגן זהב,אישור בטיחות,2026-01-01,2027-01-01\nגן שקד,סוג אחר,2026-01-01,2027-01-01\nגן שקד,אישור בטיחות,2026-02-30,2027-01-01\nגן שקד,אישור בטיחות,2027-01-01,2026-01-01\n=x,אישור בטיחות,2026-01-01,2027-01-01\n';
     const r = await up(t, Buffer.from(g, 'utf8'), 'l.csv').expect(200); expect(r.body.actions).toHaveLength(0); const m = r.body.rejected.join('|');
     expect(m).toMatch(/שורה 2: הסניף "גן זהב" לא נמצא/); expect(m).toMatch(/שורה 3: סוג האישור "סוג אחר"/); expect(m).toMatch(/שורה 4: תאריך/); expect(m).toMatch(/שורה 5: תאריך התפוגה חייב/); expect(m).toMatch(/שורה 6: ערך שמתחיל בתו חשוד/);
-    await up(t, Buffer.from('%PDF-1.4\n'), 'a.pdf').expect(400);
+    await up(t, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(60, 1)]), 'a.pdf').expect(403);
     const jwt = (await import('jsonwebtoken')).default; const mg = await User.create({ name: 'mg', email: `m-${Math.random().toString(36).slice(2)}@e.com`, password: 'Password123', role: 'Manager', aiEnabled: true });
     await up(jwt.sign({ id: mg._id }, process.env.JWT_SECRET, { algorithm: 'HS256' }), Buffer.from(CSV, 'utf8'), 'l.csv').expect(403);
   });

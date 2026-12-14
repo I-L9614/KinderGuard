@@ -17,6 +17,7 @@ const rentPaymentSchema = new mongoose.Schema({
   // Pending: scheduled, nothing handed over. Handed: cheque deposited with the
   // authority, money has NOT left the account. Cleared: money actually moved.
   // Cancelled: future payment of a closed agreement. Transfers never use Handed.
+  historicalImport: { type: mongoose.Schema.Types.Mixed },
   status: { type: String, enum: ['Pending', 'Handed', 'Cleared', 'Cancelled'], default: 'Pending', index: true },
   // Set when this payment is one allocation of a grouped physical payment
   // (one cheque / transfer covering several daycares). Status transitions then
