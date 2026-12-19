@@ -593,9 +593,10 @@ const aiHistoryPreview = async (file, issuingBook = '', previous = null) => {
   try {
     const fd = new FormData(); fd.append('file', file);
     if (issuingBook) fd.append('issuingBook', issuingBook);
+    if (previous?.historyEvidence && Object.keys(previous.historyEvidence).length) fd.append('rowEvidence', JSON.stringify(Object.entries(previous.historyEvidence).map(([row,value])=>({row:Number(row),...value}))));
     const review = await api('/api/ai/history/preview', { method: 'POST', body: fd });
     if (owner !== aiPreOwner() || generation !== sessionGen) return;
-    if (previous) { previous.historyReview = review; previous.historyResult = null; }
+    if (previous) { previous.historyReview = review; previous.historyResult = null; previous.historyGroup=0; previous.historyGroupResults={}; previous.historyVerified=[]; }
     else aiChat.push({ role: 'assistant', localOnly: true, historyReview: review, historyFile: file });
   } catch (error) {
     if (owner !== aiPreOwner() || generation !== sessionGen) return;
@@ -605,13 +606,29 @@ const aiHistoryPreview = async (file, issuingBook = '', previous = null) => {
 };
 const aiHistoryHtml = (message, i) => {
   const review = message.historyReview;
-  const active = review.canConfirm && !message.historyResult && !message.historyBusy && !message.historyLocked;
-  const group = (key, label) => `<section class="ai-history-group ai-history-${key}"><h4>${label} (${review[key].length})</h4>${review[key].length ? review[key].map((r) => `<div class="ai-history-item">${active && key === 'proposed' ? `<label class="check-row"><input type="checkbox" data-history-row="${Number(r.row)}" ${message.selectedRows?.includes(r.row) ? 'checked' : ''}> לכלול שורה ${esc(r.row)} באישור</label>` : ''}<strong>שורה ${esc(r.row)}${r.title ? ` · ${esc(r.title)}` : ''}</strong>${r.amount ? ` · <bdi>${(r.amount / 100).toLocaleString('he-IL', {maximumFractionDigits: 2})} ₪</bdi>` : ''}${r.reference ? ` · שיק <bdi>${esc(r.reference)}</bdi>` : ''}${r.book ? ` · מקור <bdi>${esc(r.book)}</bdi>` : ''}${r.dueDate ? ` · יעד <bdi>${esc(r.dueDate)}</bdi>` : ''}<div>${esc(r.message)}</div>${r.handed || r.cleared ? `<small>${r.handed ? `מסירה: <bdi>${esc(r.handed)}</bdi> ` : ''}${r.cleared ? `פירעון: <bdi>${esc(r.cleared)}</bdi>` : ''}</small>` : ''}</div>`).join('') : '<div>אין שורות בסעיף זה.</div>'}</section>`;
-  const suppliers = (review.supplierProposals || []).map(r => `<div class="ai-history-item ai-review"><strong>שורה ${esc(r.row)} · ${esc(r.title)} · שיק <bdi>${esc(r.reference)}</bdi></strong><div>${esc(r.message)}</div><div>סכום: <bdi>${(r.amount/100).toLocaleString('he-IL')} ₪</bdi> · מקור: <bdi>${esc(r.book)}</bdi> · יעד: <bdi>${esc(r.dueDate)}</bdi></div><small>${r.handed ? `מסירה: <bdi>${esc(r.handed)}</bdi> ` : ''}${r.cleared ? `פירעון: <bdi>${esc(r.cleared)}</bdi>` : ''}</small>${message.supplierResults?.[r.row] ? `<div>${esc(message.supplierResults[r.row])}</div>` : r.batchId && !message.historyBusy ? `<div class="ai-history-controls"><label>הסיסמה הנוכחית<input type="password" data-history-supplier-password="${i}:${Number(r.row)}" autocomplete="current-password"></label><button type="button" class="primary" data-history-supplier-confirm="${i}:${Number(r.row)}">אישור יצירת הספק ורישום השיק</button></div>` : ''}</div>`).join('');
-  const books = review.review.some((r) => r.needsBook) && !message.historyResult && !message.historyBusy && !message.historyLocked ? (review.books?.length ? `<div class="ai-history-controls"><label>מקור לשורות בלי חשבון או פנקס בלבד<select data-history-book="${i}"><option value="">בחרו מקור קיים</option>${review.books.map((b) => `<option>${esc(b)}</option>`).join('')}</select></label><button type="button" class="secondary" data-history-book-apply="${i}">בדיקה מחדש</button></div>` : '<p>אין מקור מנפיק מזוהה ברישומים הקיימים. אפשר להוסיף לקובץ עמודת מזהה חשבון או פנקס ולהעלות אותו שוב.</p>') : '';
+  const groups = review.confirmationGroups || [];
+  const index = message.historyGroup || 0;
+  const currentGroup = groups[index];
+  const pagePick = Number(message.historyPage || 0);
+  const pageCounts = review.coverage?.pageCounts || [];
+  const pageFilter = pageCounts.length > 1 && pagePick > 0;
+  const groupResult = currentGroup ? message.historyGroupResults?.[index] : message.historyResult;
+  const active = review.canConfirm && !groupResult && !message.historyBusy && !message.historyLocked;
+  const evidence = (r) => { const f=r.evidenceNeeded; if(!f || message.historyBusy || message.historyLocked || (message.historyResult || Object.keys(message.historyGroupResults || {}).length))return ''; const key=`${i}:${Number(r.row)}`;const old=message.historyEvidence?.[r.row]||{};
+    if (!(f.payee || f.handed || (f.book && review.books?.length))) return '';
+    return `<details class="ai-history-evidence"><summary>השלמת פרטים שאומתו</summary>${f.payee?`<label>מקבל תשלום לפי המקור<input maxlength="80" data-history-evidence="${key}:payee" value="${esc(old.payee||'')}"></label>`:''}${f.book&&review.books?.length?`<label>חשבון או פנקס מאומת<select data-history-evidence="${key}:book"><option value="">בחרו מקור קיים</option>${review.books.map(b=>`<option ${old.book===b?'selected':''}>${esc(b)}</option>`).join('')}</select></label>`:''}${f.handed?`<label>תאריך מסירה בפועל שאומת<input type="date" data-history-evidence="${key}:handed" value="${esc(old.handed||'')}"></label>`:''}</details>`; };
+  const verify = (r) => r.subtotalGroup ? `<label class="check-row"><input type="checkbox" data-history-verify="${i}:${Number(r.row)}" ${message.historyVerified?.includes(r.row)?'checked':''}> פרטי השיק אומתו מול המקור למרות פער בסכום המודפס</label>` : '';
+  const money = (cents) => `<bdi>${(Number(cents)/100).toLocaleString('he-IL',{minimumFractionDigits:2,maximumFractionDigits:2})} ₪</bdi>`;
+  const totals = review.coverage?.calculatedCents !== undefined ? `<div class="ai-history-coverage"><strong>סכום השיקים לפי השורות בדוח: ${money(review.coverage.calculatedCents)}</strong><div>חושב מתוך ${Number(review.coverage.amountRows)} פריטים עם סכום שנקרא. זה אינו סך שנפרע בבנק.</div>${review.coverage.printedCents !== null ? `<div>סכום מודפס בדוח, לבקרה בלבד: ${money(review.coverage.printedCents)}</div>` : ''}</div>` : '';
+  const subtotalWarnings = (review.coverage?.subtotalDifferences || []).map(d=>`<li>קבוצה ${Number(d.group)}, עמוד ${Number(d.startPage)} פריט ${Number(d.startLine)} עד עמוד ${Number(d.endPage)} פריט ${Number(d.endLine)}: סכום השורות ${money(d.calculatedCents)}, סכום ביניים מודפס ${money(d.printedCents)}.</li>`).join('');
+  const group = (key, label) => `<section class="ai-history-group ai-history-${key}"><h4>${label} (${review[key].length})</h4>${review[key].some(r=>!pageFilter||r.page===pagePick||currentGroup?.rows.includes(r.row)) ? review[key].filter(r=>!pageFilter||r.page===pagePick||currentGroup?.rows.includes(r.row)).map((r) => `<div class="ai-history-item">${active && key === 'proposed' && (!currentGroup || currentGroup.rows.includes(r.row)) ? `<label class="check-row"><input type="checkbox" data-history-row="${Number(r.row)}" ${message.selectedRows?.includes(r.row) ? 'checked' : ''}> לכלול שורה ${esc(r.row)} באישור</label>${verify(r)}` : ''}<strong>שורה ${esc(r.row)}${r.page ? ` · עמוד ${Number(r.page)}, פריט ${Number(r.sourceLine)}` : ''}${r.title ? ` · ${esc(r.title)}` : ''}</strong>${r.amount ? ` · <bdi>${(r.amount / 100).toLocaleString('he-IL', {maximumFractionDigits: 2})} ₪</bdi>` : ''}${r.reference ? ` · שיק <bdi>${esc(r.reference)}</bdi>` : ''}${r.book ? ` · מקור <bdi>${esc(r.book)}</bdi>` : ''}${r.dueDate ? ` · יעד <bdi>${esc(r.dueDate)}</bdi>` : ''}<div>${esc(r.message)}</div>${r.issueDate ? `<small class="ai-history-row-note">תאריך השיק: <bdi>${esc(r.issueDate)}</bdi></small>` : ''}${r.subtotalGroup ? `<small class="ai-history-row-note">${r.subtotalGroup>0?`שייך לקבוצה ${Number(r.subtotalGroup)} שבה נמצא פער בסכום הביניים.`:'נדרש אימות מול המקור עקב הפער בסכום המודפס.'}</small>` : ''}${r.handed || r.cleared ? `<small class="ai-history-row-note">${r.handed ? `מסירה: <bdi>${esc(r.handed)}</bdi> ` : ''}${r.cleared ? `פירעון: <bdi>${esc(r.cleared)}</bdi>` : ''}</small>` : ''}${key==='review'?evidence(r):''}</div>`).join('') : '<div>אין שורות בסעיף זה.</div>'}</section>`;
+  const suppliers = (review.supplierProposals || []).map(r => `<div class="ai-history-item ai-review"><strong>שורה ${esc(r.row)} · ${esc(r.title)} · שיק <bdi>${esc(r.reference)}</bdi></strong><div>${esc(r.message)}</div><div>סכום: <bdi>${(r.amount/100).toLocaleString('he-IL')} ₪</bdi> · מקור: <bdi>${esc(r.book)}</bdi> · יעד: <bdi>${esc(r.dueDate)}</bdi></div><small>${r.handed ? `מסירה: <bdi>${esc(r.handed)}</bdi> ` : ''}${r.cleared ? `פירעון: <bdi>${esc(r.cleared)}</bdi>` : ''}</small>${message.supplierResults?.[r.row] ? `<div>${esc(message.supplierResults[r.row])}</div>` : r.batchId && !message.historyBusy ? `<div class="ai-history-controls">${verify(r)}<label>הסיסמה הנוכחית<input type="password" data-history-supplier-password="${i}:${Number(r.row)}" autocomplete="current-password"></label><button type="button" class="primary" data-history-supplier-confirm="${i}:${Number(r.row)}">אישור יצירת הספק ורישום השיק</button></div>` : ''}</div>`).join('');
+  const books = review.review.some((r) => r.needsBook) && !message.historyResult && !Object.keys(message.historyGroupResults || {}).length && !message.historyBusy && !message.historyLocked && !review.exportNotice ? (review.books?.length ? `<div class="ai-history-controls"><label>מקור לשורות בלי חשבון או פנקס בלבד<select data-history-book="${i}"><option value="">בחרו מקור קיים</option>${review.books.map((b) => `<option>${esc(b)}</option>`).join('')}</select></label><button type="button" class="secondary" data-history-book-apply="${i}">בדיקה מחדש</button></div>` : '<p>אין מקור מנפיק מזוהה ברישומים הקיימים. אפשר להוסיף לקובץ עמודת מזהה חשבון או פנקס ולהעלות אותו שוב.</p>') : '';
   const confirmation = active ? `<div class="ai-history-controls"><label>הסיסמה הנוכחית<input type="password" data-history-password="${i}" autocomplete="current-password"></label><button type="button" class="primary" data-history-confirm="${i}">אישור ושמירת השורות שסומנו</button><small class="muted">שורות שלא סומנו ושורות לבירור לא יישמרו.</small></div>` : '';
-  const outcome = message.historyResult ? `<div class="ai-review"><strong>תוצאות האישור</strong>${message.historyResult.map(r => `<div>שורה ${esc(r.row)}: ${esc(r.message)}</div>`).join('')}<div>יתר השורות לא נכללו באישור.</div></div>` : '';
-  return `<div class="ai-history" data-history-review="${i}"><h3>${esc(AI_KIND_LABEL[review.kind] || 'דוח היסטורי')}</h3><p>השוואה לרשומות הקיימות. ההעלאה לא יוצרת ולא משנה תשלומים.</p>${review.writeUnavailable ? `<p class="ai-review" role="status">${esc(review.writeUnavailable)}</p>` : ''}${review.selectedBook ? `<p>המקור שנבחר לשורות שבהן לא הופיע מקור: <bdi>${esc(review.selectedBook)}</bdi>.</p>` : ''}${(review.problems || []).map((m) => `<p class="form-error">${esc(m)}</p>`).join('')}${group('already', 'כבר תואם לרישום')}${group('proposed', 'הצעות לבדיקה')}${group('review', 'דורש בירור')}${suppliers ? `<section class="ai-history-group"><h4>ספק חדש · אישור נפרד</h4>${suppliers}</section>` : ''}${books}${confirmation}${outcome}${message.historyBusy ? '<p>בודק את הפעולה…</p>' : ''}${message.historyError ? `<p class="form-error">${esc(message.historyError)}</p>` : ''}</div>`;
+  const pageSelect = pageCounts.length > 1 ? `<label class="ai-history-picker">תצוגה לפי עמוד<select data-history-page="${i}"><option value="0">כל העמודים</option>${pageCounts.map(p=>`<option value="${Number(p.page)}" ${pagePick===p.page?'selected':''}>עמוד ${Number(p.page)} (${Number(p.rows)})</option>`).join('')}</select></label>` : '';
+  const groupPick = groups.length > 0 ? `<label class="ai-history-picker">קבוצת שורות לאישור<select data-history-group="${i}" ${message.historyBusy || message.historyLocked ? 'disabled' : ''}>${groups.map((group, k)=>`<option value="${k}" ${index===k?'selected':''}>קבוצה ${k+1} מתוך ${groups.length} · שורות ${group.rows[0]}–${group.rows.at(-1)}${message.historyGroupResults?.[k]?' · נבדקה':''}</option>`).join('')}</select></label>` : '';
+  const outcome = groupResult ? `<div class="ai-review"><strong>תוצאות האישור</strong>${groupResult.map(r => `<div>שורה ${esc(r.row)}: ${esc(r.message)}</div>`).join('')}<div>יתר השורות לא נכללו באישור.</div></div>` : '';
+  return `<div class="ai-history" data-history-review="${i}"><h3>${esc(AI_KIND_LABEL[review.kind] || 'דוח היסטורי')}</h3><p>השוואה לרשומות הקיימות. ההעלאה לא יוצרת ולא משנה תשלומים.</p>${review.coverage ? `<p class="ai-history-coverage">עמודים בקובץ: ${Number(review.coverage.pages)} · פריטים שזוהו: ${Number(review.coverage.rows)} · פריטים שנבדקו: ${Number(review.coverage.reviewed)} · שורות שלא נקראו בבטחה: ${Number(review.coverage.unreadable)}</p>` : ''}${totals}${review.subtotalWarning ? `<p class="ai-review">${esc(review.subtotalWarning)}</p>` : ''}${subtotalWarnings ? `<details class="ai-review"><summary>פירוט פערים בסכומי הביניים</summary><ul>${subtotalWarnings}</ul></details>` : ''}${review.exportNotice ? `<p>${esc(review.exportNotice)}</p>${!review.books?.length ? '<p>אין חשבון או פנקס מנפיק מזוהה ברישומים. צריך מקור מאומת לפני שמירת שיקים מהדוח.</p>' : ''}` : ''}${review.writeUnavailable ? `<p class="ai-review" role="status">${esc(review.writeUnavailable)}</p>` : ''}${review.selectedBook ? `<p>המקור שנבחר לשורות שבהן לא הופיע מקור: <bdi>${esc(review.selectedBook)}</bdi>.</p>` : ''}${(review.problems || []).map((m) => `<p class="form-error">${esc(m)}</p>`).join('')}${pageSelect}${review.exportNotice && review.review.some(r=>r.evidenceNeeded) && !message.historyBusy && !message.historyLocked && !message.historyResult && !Object.keys(message.historyGroupResults || {}).length ? `<button type="button" class="secondary" data-history-evidence-apply="${i}">בדיקה מחדש עם הפרטים שאומתו</button>` : ''}${group('already', 'כבר תואם לרישום')}${group('proposed', 'הצעות לבדיקה')}${group('review', 'דורש בירור')}${suppliers ? `<section class="ai-history-group"><h4>ספק חדש · אישור נפרד</h4>${suppliers}</section>` : ''}${books}${groupPick}${confirmation}${outcome}${review.exportNotice && (message.historyResult || Object.keys(message.historyGroupResults||{}).length) && !message.historyBusy && !message.historyLocked ? `<button type="button" class="secondary" data-history-refresh="${i}">השוואה מחדש של אותו קובץ</button>` : ''}${message.historyBusy ? '<p>בודק את הפעולה…</p>' : ''}${message.historyError ? `<p class="form-error">${esc(message.historyError)}</p>` : ''}</div>`;
 };
 const aiExternalData = new WeakMap();
 let aiExternalSelection = 0;
@@ -884,20 +901,23 @@ const renderAi = (pending = false) => {
     aiChat.push({ role: 'user', localOnly: true, text: `בחרתי: ${task.title}` }); renderAi(true);
     await applyTaskReference(task, intent); if (state.page === 'ai') renderAi();
   }; });
+  app.querySelectorAll('[data-history-verify]').forEach(el=>{ el.onchange=()=>{const [i,row]=el.dataset.historyVerify.split(':').map(Number);const m=aiChat[i];const seen=new Set(m.historyVerified || []); if(el.checked)seen.add(row);else seen.delete(row);m.historyVerified=[...seen];}; });
   app.querySelectorAll('[data-history-supplier-confirm]').forEach((button) => { button.onclick = async () => {
     const key = button.dataset.historySupplierConfirm; const [i, row] = key.split(':').map(Number);
     const m = aiChat[i]; const gen = sessionGen; const item = m?.historyReview?.supplierProposals?.find(r => r.row === row);
     const password = app.querySelector(`[data-history-supplier-password="${key}"]`)?.value;
     if (!item?.batchId || m.historyBusy || m.supplierResults?.[row]) return;
     if (!password) { toast('הזינו סיסמה לפני אישור.', 'warning'); return; }
+    const verifiedSubtotalRows=item.subtotalGroup?[row]:[];
+    if (verifiedSubtotalRows.length&&!m.historyVerified?.includes(row)) return toast('אמתו את פרטי השיק מול המקור לפני שמירה.', 'warning');
     m.historyBusy = true; m.historyError = ''; renderAi();
     let committing = false;
     try {
       const id = item.batchId; const rows = [row];
-      const grant = await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password, action: 'ai:history', scope: historicalScope(id, rows) }) });
+      const grant = await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password, action: 'ai:history', scope: historicalScope(id, rows, rows, verifiedSubtotalRows) }) });
       if (gen !== sessionGen) return;
       committing = true;
-      const saved = await api(`/api/ai/history/${id}/confirm`, { method: 'POST', body: JSON.stringify({ rows }), headers: { 'X-Step-Up': grant.stepUpToken } });
+      const saved = await api(`/api/ai/history/${id}/confirm`, { method: 'POST', body: JSON.stringify({ rows, verifiedSubtotalRows }), headers: { 'X-Step-Up': grant.stepUpToken } });
       if (gen === sessionGen) (m.supplierResults ||= {})[row] = saved.result[0].message;
     } catch (err) {
       if (gen !== sessionGen) return;
@@ -913,6 +933,11 @@ const renderAi = (pending = false) => {
     await aiHistoryPreview(m.historyFile, selected, m);
     m.historyBusy = false; if (state.page === 'ai') renderAi();
   }; });
+  app.querySelectorAll('[data-history-refresh]').forEach(el=>{ el.onclick=async()=>{const m=aiChat[Number(el.dataset.historyRefresh)];if(!m?.historyFile||m.historyBusy||m.historyLocked)return;m.historyBusy=true;m.selectedRows=[];await aiHistoryPreview(m.historyFile,m.historyReview.selectedBook,m);m.historyBusy=false;if(state.page==='ai')renderAi();}; });
+  app.querySelectorAll('[data-history-evidence]').forEach(el=>{ el.onchange=()=>{const [i,r,field]=el.dataset.historyEvidence.split(':');const m=aiChat[Number(i)];const entry=(m.historyEvidence ||= {})[r] ||= {};if(el.value.trim())entry[field]=el.value.trim();else delete entry[field];if(!Object.keys(entry).length)delete m.historyEvidence[r];}; });
+  app.querySelectorAll('[data-history-evidence-apply]').forEach(el=>{el.onclick=async()=>{const m=aiChat[Number(el.dataset.historyEvidenceApply)];if(!m?.historyFile||m.historyBusy||m.historyLocked)return;if(!Object.keys(m.historyEvidence||{}).length)return toast('הזינו תחילה פרטים שאומתו מול המקור.', 'warning');m.historyBusy=true;m.selectedRows=[];await aiHistoryPreview(m.historyFile, m.historyReview.selectedBook, m);m.historyBusy=false;if(state.page==='ai')renderAi();};});
+  app.querySelectorAll('[data-history-page]').forEach(el=>{ el.onchange=()=>{const m=aiChat[Number(el.dataset.historyPage)];m.historyPage=Number(el.value);renderAi();}; });
+  app.querySelectorAll('[data-history-group]').forEach(el=>{ el.onchange=()=>{const m=aiChat[Number(el.dataset.historyGroup)];m.historyGroup=Number(el.value);m.selectedRows=[];m.historyError='';renderAi();}; });
   app.querySelectorAll('[data-history-row]').forEach((box) => { box.onchange = () => {
     const m = aiChat[Number(box.closest('[data-history-review]').dataset.historyReview)];
     const id = Number(box.dataset.historyRow); const rows = new Set(m.selectedRows || []);
@@ -923,15 +948,19 @@ const renderAi = (pending = false) => {
     if (!m?.historyReview?.canConfirm || m.historyBusy || m.historyResult || m.historyLocked) return;
     const rows = [...(m.selectedRows || [])]; const password = app.querySelector(`[data-history-password="${i}"]`)?.value;
     if (!rows.length || !password) { toast('סמנו שורות והזינו סיסמה לפני שמירה.', 'warning'); return; }
-    const id = m.historyReview.batchId; m.historyBusy = true; m.historyError = ''; renderAi();
+    const groupIdx=m.historyGroup || 0; const group=m.historyReview.confirmationGroups?.[groupIdx];
+    if (group && (m.historyGroupResults?.[groupIdx] || rows.some(n=>!group.rows.includes(n)))) return;
+    const verifiedSubtotalRows=m.historyReview.proposed.filter(r=>r.subtotalGroup&&rows.includes(r.row)).map(r=>r.row);
+    if (verifiedSubtotalRows.some(r=>!m.historyVerified?.includes(r))) return toast('אמתו מול המקור את השיקים בקבוצות שבהן נמצא פער.', 'warning');
+    const id = group?.batchId || m.historyReview.batchId; m.historyBusy = true; m.historyError = ''; renderAi();
     let committing = false;
     try {
-      const grant = await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password, action: 'ai:history', scope: historicalScope(id, rows) }) });
+      const grant = await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password, action: 'ai:history', scope: historicalScope(id, rows, group?.rows || m.historyReview.batchRows, verifiedSubtotalRows) }) });
       if (gen !== sessionGen) return;
       committing = true;
-      const saved = await api(`/api/ai/history/${id}/confirm`, { method: 'POST', body: JSON.stringify({ rows }), headers: { 'X-Step-Up': grant.stepUpToken } });
+      const saved = await api(`/api/ai/history/${id}/confirm`, { method: 'POST', body: JSON.stringify({ rows, verifiedSubtotalRows }), headers: { 'X-Step-Up': grant.stepUpToken } });
       if (gen !== sessionGen) return;
-      m.historyResult = saved.result;
+      if (group) (m.historyGroupResults ||= {})[groupIdx]=saved.result; else m.historyResult = saved.result;
     } catch (err) {
       if (gen !== sessionGen) return;
       if (committing) m.historyLocked = true;

@@ -67,28 +67,36 @@ const lookup = (map, s) => Object.hasOwn(map, normName(s)) ? map[normName(s)] : 
 const state = (s) => lookup({ pending: 'Pending', 'ממתין': 'Pending', handed: 'Handed', 'נמסר': 'Handed', 'הופקד': 'Handed', cleared: 'Cleared', 'נפרע': 'Cleared' }, s);
 const method = (s) => lookup({ cheque: 'cheque', check: 'cheque', 'שיק': 'cheque', 'צק': 'cheque', transfer: 'transfer', 'העברה בנקאית': 'transfer', 'העברה': 'transfer' }, s);
 const direction = (s) => lookup({ incoming: 'incoming', 'נכנס': 'incoming', outgoing: 'outgoing', 'יוצא': 'outgoing' }, s);
-const MAX_ROWS = 40;
+const MAX_CONFIRM_ROWS = 40;
+const MAX_CHECK_ROWS = 1000;
 const STATUS = { Pending: 'ממתין', Handed: 'נמסר', Cleared: 'נפרע' };
 
 // Historical evidence never mutates a payment. The two domains share only a review layout.
-export const reviewHistorical = ({ kind, grid, records, suppliers = [], problems = [], writes = null, today = israelToday().toISOString().slice(0, 10) }) => {
+export const reviewHistorical = ({ kind, grid, records, suppliers = [], problems = [], source = [], writes = null, today = israelToday().toISOString().slice(0, 10) }) => {
   const out = { kind, already: [], proposed: [], review: [], supplierProposals: [], problems: [...problems], readOnly: true };
   const keys = (grid[0] || []).map(keyFor);
   if (new Set(keys.filter(Boolean)).size !== keys.filter(Boolean).length) { out.problems.push('יש כותרות כפולות. תקנו אותן והעלו שוב.'); return out; }
   if (historicalKind(grid) !== kind) { out.problems.push('כותרות הקובץ אינן מספיקות לזיהוי ודאי של סוג הדוח.'); return out; }
   const count = grid.length - 1;
-  if (count > MAX_ROWS) out.problems.push(`נבדקו ${MAX_ROWS} השורות הראשונות בלבד מתוך ${count}. העלו את היתר בנפרד.`);
+  const limit = kind === 'checks' ? MAX_CHECK_ROWS : MAX_CONFIRM_ROWS;
+  if (count > limit) {
+    if (kind === 'checks') { out.problems.push(`הדוח מכיל ${count} שורות, מעל מגבלת ${limit}. לא בוצעה בדיקה חלקית ולא הוכנה שמירה.`); return out; }
+    out.problems.push(`נבדקו ${limit} השורות הראשונות בלבד מתוך ${count}. העלו את היתר בנפרד.`);
+  }
   if (!count) out.problems.push('הטבלה אינה מכילה שורות נתונים.');
-  const rs = grid.slice(1, MAX_ROWS + 1).map((cells, i) => {
+  const rs = grid.slice(1, limit+1).map((cells, i) => {
     const row = {}; keys.forEach((k, j) => { if (k) row[k] = clean(cells[j]); });
     const id = kind === 'checks' && row.book && row.number ? JSON.stringify([idPart(row.book), checkNumber(row.number)]) : kind === 'rent_history' && row.branch && row.payer && iso(row.due) && direction(row.direction) ? JSON.stringify([normName(row.branch), normName(row.payer), iso(row.due), direction(row.direction)]) : '';
     return { row, n: i + 2, id, cells };
   });
   const repeats = new Map(); for (const { id } of rs) if (id) repeats.set(id, (repeats.get(id) || 0) + 1);
   for (const { row: r, n, id, cells } of rs) {
-    if (!cells.some((s) => clean(s))) continue;
+    const loc = source[n - 2];
+    if (!loc?.unreadable && !cells.some((s) => clean(s))) continue;
     const item = { row: n, title: (kind === 'checks' ? r.supplier : [r.branch, r.payer].filter(Boolean).join(' · ')).slice(0, 145), amount: amounts(r.amount), dueDate: iso(r.due), reference: kind === 'checks' && r.number ? r.number.slice(0, 40) : '' };
+    if (loc) Object.assign(item, { page: loc.page, sourceLine: loc.line, issueDate: iso(loc.issueDate), ...(loc.subtotalGroup ? { subtotalGroup: loc.subtotalGroup } : {}) });
     const add = (bucket, message) => out[bucket].push({ ...item, message });
+    if (loc?.unreadable) { add('review', 'שורה שלא ניתן לקרוא בבטחה. בדקו מול עמוד המקור.'); continue; }
     if (Object.values(r).some((s) => /^[=+@-]/.test(s) || s.length > 160) || cells.slice(keys.length).some((s) => clean(s))) { add('review', 'ערך או מבנה שורה לא תקין.'); continue; }
     if (r.due && !item.dueDate) { add('review', 'מועד היעד אינו תקין.'); continue; }
     if (!item.title || !item.amount || item.amount > 1_000_000_000) { add('review', 'חסר שם או שהסכום אינו תקין.'); continue; }
@@ -102,7 +110,7 @@ export const reviewHistorical = ({ kind, grid, records, suppliers = [], problems
     const datesMatch = (p) => (!handed || israelDay(p.paidAt) === handed) && (!cleared || israelDay(p.clearedAt) === cleared);
     const addWrite = (type, p, fields = {}) => {
       if (!writes) return;
-      writes.push({ row: n, type, paymentId: p?._id ? String(p._id) : '', expected: p ? snapshot(p) : null, next, handed, cleared, ...fields });
+      writes.push({ row: n, type, paymentId: p?._id ? String(p._id) : '', expected: p ? snapshot(p) : null, next, handed, cleared, ...fields, ...(loc?.subtotalGroup ? { verifySubtotal: true } : {}) });
     };
     if (datesConflict) { add('review', 'תאריך המסירה או הפירעון אינו תקין או סותר את מצב התשלום.'); continue; }
     if (kind === 'checks') {
@@ -174,7 +182,7 @@ const saveHistorical = async (e, batch, user) => {
   const adminId = batch.adminId;
   const paidAt = e.handed ? israelMidnightInstant(e.handed) : e.cleared ? israelMidnightInstant(e.cleared) : null;
   const clearedAt = e.cleared ? israelMidnightInstant(e.cleared) : null;
-  const audit = { batchId: String(batch._id), row: e.row, approvedBy: String(user._id), approvedAt: new Date(), beforeStatus: e.expected?.status ?? null, reportHandoverDate: e.handed, reportClearanceDate: e.cleared };
+  const audit = { batchId: String(batch._id), row: e.row, approvedBy: String(user._id), approvedAt: new Date(), beforeStatus: e.expected?.status ?? null, reportHandoverDate: e.handed, reportClearanceDate: e.cleared, ...(e.verifySubtotal ? { subtotalExceptionVerified: true } : {}) };
   if (['check_create', 'check_create_supplier'].includes(e.type)) {
     if (!(await checkIndexReady())) return false;
     const checkCreate = async (session = null) => {
@@ -268,8 +276,32 @@ export const createHistoricalReviewRouter = () => {
         for (const row of parsed.rows.slice(1)) if (!clean(row[col]) && row.some((v) => clean(v))) row[col] = chosen;
       }
     }
+    const evidenceError = () => res.status(400).json({ message: 'פרטי האימות אינם תואמים לשורות בדוח או למקורות הקיימים.' });
+    if (req.body.rowEvidence) {
+      if (!parsed.chequeExport) return evidenceError();
+      let input;
+      try { input = JSON.parse(req.body.rowEvidence); } catch { return evidenceError(); }
+      if (!Array.isArray(input) || input.length > MAX_CHECK_ROWS || new Set(input.map(x=>x?.row)).size !== input.length) return evidenceError();
+      const col = (key, label) => { const n=parsed.rows[0].findIndex(h=>keyFor(h)===key); return n>=0?n:parsed.rows[0].push(label)-1; };
+      const payee=col('supplier','ספק'), book=col('book','מזהה פנקס'), handover=col('handed','תאריך מסירה'), status=col('status','סטטוס');
+      for(const item of input) {
+        const r=parsed.rows[item?.row-1];
+        if (!Number.isInteger(item?.row) || item.row<2 || !r || parsed.source[item.row-2]?.unreadable || Object.keys(item).some(k=>!['row','book','payee','handed'].includes(k))) return evidenceError();
+        if (item.book !== undefined) { if (typeof item.book!=='string'||!books.includes(item.book)|| (r[book] && r[book]!==item.book)) return evidenceError(); r[book]=item.book; }
+        if (item.payee !== undefined) { if (r[payee]||typeof item.payee!=='string'||!clean(item.payee)||item.payee.length>80) return evidenceError();r[payee]=clean(item.payee); }
+        if (item.handed !== undefined) { if (r[handover]||r[status]||typeof item.handed!=='string'||!iso(item.handed)||iso(item.handed)>israelToday().toISOString().slice(0,10)) return evidenceError();r[handover]=iso(item.handed);r[status]='נמסר'; }
+      }
+    }
     const writes = [];
-    const result = reviewHistorical({ kind, grid: parsed.rows, records, suppliers, problems: parsed.problems || [], writes });
+    const result = reviewHistorical({ kind, grid: parsed.rows, records, suppliers, problems: parsed.problems || [], source: parsed.source, writes });
+    if (parsed.coverage) result.coverage = { ...parsed.coverage, reviewed: result.already.length + result.proposed.length + result.review.length + result.supplierProposals.length };
+    if (parsed.subtotalWarning) result.subtotalWarning = parsed.subtotalWarning;
+    if (parsed.chequeExport) result.exportNotice = 'זהו דוח שיקים מונפקים. תאריך השיק ותאריך היעד אינם הוכחה למסירה או לפירעון. אין בדוח תאריכי מסירה מאומתים.';
+    if (parsed.chequeExport) {
+      const bcol=parsed.rows[0].findIndex(h=>keyFor(h)==='book');
+      const hcol=parsed.rows[0].findIndex(h=>keyFor(h)==='handed');
+      for(const r of result.review) if(!parsed.source[r.row-2]?.unreadable) { const line=parsed.rows[r.row-1]; r.evidenceNeeded={payee:!r.title,book:!clean(line?.[bcol]),handed:!clean(line?.[hcol])}; }
+    }
     result.books = books;
     result.selectedBook = typeof req.body.issuingBook === 'string' ? req.body.issuingBook : '';
     const ready = await historicalWritesReady();
@@ -278,7 +310,14 @@ export const createHistoricalReviewRouter = () => {
       const available = writes.filter((e) => e.type !== 'check_create_supplier');
       const makeBatch = async (entries) => HistoricalBatch.create({ userId: req.user._id, adminId, entries, expiresAt: new Date(Date.now() + 30 * 60 * 1000) });
       if (available.length && result.proposed.length === available.length) {
-        result.batchId = String((await makeBatch(available))._id);
+        if (available.length <= MAX_CONFIRM_ROWS) { result.batchId = String((await makeBatch(available))._id); result.batchRows = available.map(e=>e.row); }
+        else {
+          result.confirmationGroups = [];
+          for (let i=0; i<available.length; i+=MAX_CONFIRM_ROWS) {
+            const entries=available.slice(i,i+MAX_CONFIRM_ROWS);
+            result.confirmationGroups.push({ batchId: String((await makeBatch(entries))._id), rows: entries.map(e=>e.row) });
+          }
+        }
         result.canConfirm = true;
       }
       for (const item of result.supplierProposals) {
@@ -297,10 +336,13 @@ export const createHistoricalReviewRouter = () => {
     if (batch.status === 'done') return res.json({ result: batch.result, duplicate: true });
     if (batch.status !== 'pending') return res.status(409).json({ message: 'השמירה כבר התחילה. אין לאשר שוב; בדקו מול הרשומות לפני העלאה חוזרת.' });
     const rows = req.body?.rows;
-    if (!Array.isArray(rows) || !rows.length || rows.length > MAX_ROWS || new Set(rows).size !== rows.length || rows.some((n) => !batch.entries.some((e) => e.row === n))) return res.status(400).json({ message: 'אפשר לבחור רק שורות ברורות מתוך התצוגה.' });
-    req.selectedRows = rows;
+    if (!Array.isArray(rows) || !rows.length || rows.length > MAX_CONFIRM_ROWS || new Set(rows).size !== rows.length || rows.some((n) => !batch.entries.some((e) => e.row === n))) return res.status(400).json({ message: 'אפשר לבחור רק שורות ברורות מתוך התצוגה.' });
+    const verified = req.body?.verifiedSubtotalRows ?? [];
+    const required = batch.entries.filter(e=>e.verifySubtotal && rows.includes(e.row)).map(e=>e.row);
+    if (!Array.isArray(verified) || verified.length !== required.length || new Set(verified).size !== required.length || verified.some(r=>!required.includes(r))) return res.status(400).json({ message: 'אמתו מול המקור את הפרטים של כל שיק שבקבוצה עם פער.' });
+    req.selectedRows = rows; req.stagedRows = batch.entries.map(e=>e.row); req.verifiedSubtotalRows = verified;
     return next();
-  }), requireStepUp('ai:history', (req) => historicalScope(req.params.id, req.selectedRows)), asyncHandler(async (req, res) => {
+  }), requireStepUp('ai:history', (req) => historicalScope(req.params.id, req.selectedRows, req.stagedRows, req.verifiedSubtotalRows)), asyncHandler(async (req, res) => {
     if (!(await historicalWritesReady())) return historicalReadOnly(res);
     const batch = await HistoricalBatch.findOneAndUpdate({ ...req.batchFilter, status: 'pending' }, { $set: { status: 'running' } }, { returnDocument: 'after' });
     if (!batch) return res.status(409).json({ message: 'הבדיקה השתנתה או שהשמירה כבר התחילה. אין לאשר שוב.' });

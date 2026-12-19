@@ -36,7 +36,7 @@ beforeAll(async () => {
   const { createAiRouter } = await import('../src/ai/aiRoutes.js');
   ask = vi.fn(async () => ({ text: '{"kind":"single","confidence":"high","reason":"הצהרת תזונאית"}', costUsd: 0 }));
   const { default: authRoutes } = await import('../src/routes/authRoutes.js');
-  app = express(); app.use(express.json()); app.use('/api/auth', authRoutes); app.use('/api/ai', createAiRouter({ client: { ask } }));
+  app = express(); app.set('trust proxy', 'loopback'); app.use(express.json()); app.use('/api/auth', authRoutes); app.use('/api/ai', createAiRouter({ client: { ask } }));
 }, 600000);
 afterAll(async () => { vi.unstubAllEnvs(); await mongoose.disconnect(); if (mongoServer) await mongoServer.stop(); });
 
@@ -123,6 +123,40 @@ describe('POST /api/ai/files/classify', () => {
     }
     await confirm().expect(200);
     expect(await MiscPayment.countDocuments({ adminId: u._id })).toBe(1);
+  });
+  it('stages a whole larger cheque file in independent confirmation groups and binds each grant to its own rows', async () => {
+    const {u,t}=await mk({aiEnabled:true});
+    await Supplier.create({adminId:u._id,name:'ספק בדיקה',nameKey:'ספק בדיקה'});
+    const csv=Buffer.from(['ספק,סכום,מספר שיק,מזהה פנקס,סטטוס,תאריך יעד',...Array.from({length:45},(_,i)=>`ספק בדיקה,100,${100+i},DEMO,ממתין,2026-01-01`)].join('\n'));
+    const r=(await request(app).post('/api/ai/history/preview').set('Authorization',`Bearer ${t}`).attach('file',csv,'fixture.csv').expect(200)).body;
+    expect(r.proposed).toHaveLength(45);expect(r.confirmationGroups.map(g=>g.rows.length)).toEqual([40,5]);expect(r.batchId).toBeUndefined();
+    const {historicalScope}=await import('../frontend/historicalScope.js');
+    const b=r.confirmationGroups[1];const row=b.rows.at(-1);
+    const grant=(await request(app).post('/api/auth/step-up').set('X-Forwarded-For','192.0.2.41').set('Authorization',`Bearer ${t}`).send({password:'Password123',action:'ai:history',scope:historicalScope(b.batchId,[row],b.rows)}).expect(200)).body.stepUpToken;
+    await request(app).post(`/api/ai/history/${b.batchId}/confirm`).set('Authorization',`Bearer ${t}`).set('X-Step-Up',grant).send({rows:[2]}).expect(400);
+    const saved=(await request(app).post(`/api/ai/history/${b.batchId}/confirm`).set('Authorization',`Bearer ${t}`).set('X-Step-Up',grant).send({rows:[row]}).expect(200)).body;
+    expect(saved.result).toMatchObject([{row,saved:true}]);expect(await MiscPayment.countDocuments({adminId:u._id})).toBe(1);
+  });
+  it('keeps missing evidence in review, and verifies a subtotal exception separately from other eligible rows', async () => {
+    const {u,t}=await mk({aiEnabled:true});
+    await Supplier.create({adminId:u._id,name:'ספק בדיקה',nameKey:'ספק בדיקה'});
+    await MiscPayment.collection.insertOne({adminId:u._id,method:'cheque',checkNumber:'77',checkAccount:'DEMO'});
+    const fixture=readFileSync(new URL('./fixtures/cheque-export-synthetic.pdf',import.meta.url));
+    const preview=(evidence)=>{const r=request(app).post('/api/ai/history/preview').set('Authorization',`Bearer ${t}`);if(evidence)r.field('rowEvidence',JSON.stringify(evidence));return r.attach('file',fixture,'fixture.pdf');};
+    const base=(await preview().expect(200)).body;
+    expect(base.review).toHaveLength(3);expect(base.canConfirm).toBeUndefined();
+    expect(base.coverage.totalCheck).toBe('mismatch');expect(base.coverage.calculatedCents).toBe(30000);
+    await preview([{row:2,book:'UNVERIFIED',handed:'2025-10-04'}]).expect(400);
+    const r=(await preview([{row:2,book:'DEMO',handed:'2025-10-04'},{row:3,book:'DEMO',handed:'2025-10-04'},{row:4,book:'DEMO'}]).expect(200)).body;
+    expect(r.proposed).toMatchObject([{row:2,issueDate:'2025-10-03',handed:'2025-10-04'},{row:3,subtotalGroup:2}]);
+    expect(r.review).toMatchObject([{row:4,evidenceNeeded:{payee:true,handed:true}}]);
+    const {historicalScope}=await import('../frontend/historicalScope.js');
+    const grant=async(verified)=>(await request(app).post('/api/auth/step-up').set('X-Forwarded-For','192.0.2.42').set('Authorization',`Bearer ${t}`).send({password:'Password123',action:'ai:history',scope:historicalScope(r.batchId,[2,3],r.batchRows,verified)}).expect(200)).body.stepUpToken;
+    const confirm=(g,verified)=>request(app).post(`/api/ai/history/${r.batchId}/confirm`).set('Authorization',`Bearer ${t}`).set('X-Step-Up',g).send({rows:[2,3],verifiedSubtotalRows:verified});
+    const ordinaryGrant=await grant([]);await confirm(ordinaryGrant,[]).expect(400);await confirm(ordinaryGrant,[3]).expect(403);
+    const exactGrant=await grant([3]);const s=(await confirm(exactGrant,[3]).expect(200)).body;expect(s.result).toMatchObject([{row:2,saved:true},{row:3,saved:true}]);
+    expect(await MiscPayment.findOne({adminId:u._id,checkNumber:'1000002'})).toMatchObject({status:'Handed',historicalImport:{subtotalExceptionVerified:true,reportHandoverDate:'2025-10-04'}});
+    expect(await MiscPayment.countDocuments({adminId:u._id,checkNumber:'1000003'})).toBe(0);
   });
   it('requires a chosen issuing book, exact approved rows and a unique check across concurrent batches', async () => {
     const { u, t } = await mk({ aiEnabled: true }); await MiscPayment.init();

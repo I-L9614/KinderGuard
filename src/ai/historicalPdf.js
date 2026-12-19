@@ -1,13 +1,23 @@
-// Conservative local extraction only: single digital page, positioned columns,
-// no rendering or OCR. If the layout cannot be read without moving cells, stop.
+import { chequeExportPage, chequeExportGrid } from './chequeExportPdf.js';
+// Local extraction of recognized positioned columns. The known cheque export
+// supports multiple digital pages; the generic table path remains single-page.
 export const readHistoricalPdf = async (buffer, historicalKind) => {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = getDocument({ data: new Uint8Array(buffer), isEvalSupported: false, useWorkerFetch: false, stopAtErrors: true });
   try {
     const doc = await task.promise;
+    if (doc.numPages < 1 || doc.numPages > 30) return null;
+    const first = await (await doc.getPage(1)).getTextContent();
+    if (first.items.length <= 2800 && chequeExportPage(first.items)) {
+      const pages=[];
+      for (let i=1;i<=doc.numPages;i++) {
+        const t=i===1?first:await (await doc.getPage(i)).getTextContent();
+        pages.push(t.items.length<=2800 ? chequeExportPage(t.items) : null);
+      }
+      return chequeExportGrid(pages);
+    }
     if (doc.numPages !== 1) return null;
-    const page = await doc.getPage(1);
-    const text = await page.getTextContent();
+    const text = first;
     if (!text.items.length || text.items.length > 1000) return null;
     const rows = [];
     for (const item of text.items) {

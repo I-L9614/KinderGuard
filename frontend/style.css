@@ -432,3 +432,14 @@ input.switch:disabled{opacity:.6}
 
 .ai-external-name { display: block; overflow-wrap: anywhere; font-weight: 700; }
 #aiConfirmRow[hidden] { display: none; }
+
+.ai-history-picker { display: grid; gap: 6px; margin: 10px 0; font-weight: 600; }
+.ai-history-picker select { min-height: 42px; width: 100%; border-radius: 9px; padding-inline: 10px; }
+.ai-history-coverage { border-radius: 9px; background: #edf5f1; padding: 8px 10px; }
+
+.ai-history-evidence { margin: 8px 0; }
+.ai-history-evidence label { display: grid; gap: 4px; margin-top: 7px; }
+.ai-history-evidence input, .ai-history-evidence select { max-width: 100%; min-height: 36px; }
+
+.ai-history-row-note { display: block; margin-top: 3px; }
+.ai-history-item bdi { white-space: nowrap; }
