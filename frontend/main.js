@@ -1595,6 +1595,8 @@ const taskRow = (task) => {
   else meta = done
     ? `${creator ? `נוצר על ידי ${esc(creator)} · ` : ''}בוצע ${date(task.completedAt)}`
     : `${creator ? `נוצר על ידי ${esc(creator)} · ` : ''}${esc(branch)}${task.dueDate ? ` · עד ${date(task.dueDate)}` : ''}`;
+  if (task.ownershipAdjusted === 'transferred') meta = `הועברה לאחר מחיקת חשבון · ${meta.replace(/^נוצר על ידי [^·]+ · /, '')}`;
+  if (task.ownershipAdjusted === 'returned') meta = `חזרה למקצה לאחר מחיקת חשבון · ${meta}`;
   return `<article class="task-row"><button class="task-check${done ? ' done' : ''}${canToggle ? '' : ' readonly'}" ${canToggle ? `data-task-toggle="${task._id}" data-done="${done ? 1 : 0}"` : 'disabled'} title="${canToggle ? (done ? 'סימון כלביצוע' : 'סימון כבוצע') : 'צפייה בלבד - רק מי שפתח את המשימה מעדכן אותה'}" aria-label="${done ? 'סמנו כלביצוע' : 'סמנו כבוצע'}">${done ? '✓' : ''}</button><div class="task-main"><strong>${esc(task.title)}</strong><small class="${overdue ? 'task-overdue' : ''}">${meta}${overdue ? ' · באיחור' : ''}${task.notes ? ` · ${esc(task.notes)}` : ''}</small></div><span class="status-pill ${taskStatusClass(task.status)}">${taskStatusText(task.status)}</span>${task.editable ? `<span class="task-actions"><button class="icon-button" data-task-edit="${task._id}" title="עריכת משימה" aria-label="עריכה">✎</button><button class="icon-button branch-delete" data-task-delete="${task._id}" title="מחיקת משימה" aria-label="מחיקה">🗑</button></span>` : ''}</article>`;
 };
 
@@ -2144,7 +2146,7 @@ const renderMySettings = async () => {
 const renderSettings = async () => {
   let users;
   try { users = await api('/api/users'); } catch (error) { if (error.stale) return; app.innerHTML = `<section class="panel"><h3>לא ניתן לטעון את ההגדרות</h3><p>${esc(error.message)}</p><button class="secondary" id="retrySettings">ניסיון חוזר</button>${retryNote()}</section>`; document.getElementById('retrySettings').onclick = markRetry(renderSettings); return; }
-  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">ניהול החשבון</div><h2>הגדרות וצוות</h2><p>הגדירו את האישורים הנדרשים והחליטו למי יש גישה לכל סניף.</p></div></section><section class="settings-grid">${notificationPrefsPanelHtml()}<section class="panel"><div class="section-heading"><div><h3>סוגי אישורים</h3><p>לכל הסניפים או לסניף מסוים</p></div><button class="primary small-btn" id="newType">＋ סוג אישור</button></div><div class="settings-types" id="typeList">${state.types.map((type, i) => `<div class="settings-type"${i >= 7 ? ' data-extra-type hidden' : ''}><span>${esc(type.name)}<small>${type.branchId ? `רק ${esc(branchName(type.branchId))}` : 'כל הסניפים'}</small></span><button class="text-button danger-text" data-remove-type="${type._id}">הסרה</button></div>`).join('') || '<p class="muted">עדיין לא הוגדרו סוגי אישורים.</p>'}</div>${state.types.length > 7 ? `<button class="secondary small-btn full" id="toggleTypes">${collapseLabel(state.types.length - 7, false)}</button>` : ''}</section><section class="panel"><div class="section-heading"><div><h3>משתמשים</h3><p>משתמשים יכולים לטפל באישורים בסניפים שהוקצו להם</p></div><button class="primary small-btn" id="newUser">＋ הוספת משתמש</button></div><div class="settings-types" id="userList">${users.map((u) => `<div class="settings-type"><span>${esc(u.name)}<small>${esc(u.email)} · ${u.role === 'Admin' ? 'גישה מלאה לכל הסניפים' : (u.accessibleBranches || []).map((b) => esc(b.name)).join(', ') || 'ללא סניפים'}</small></span><b class="role-label">${u.role === 'Admin' ? 'מנהל שותף' : 'משתמש'}${u.aiEnabled ? ' · AI' : ''}</b>${u.adminId ? `<label class="ai-access-switch"><input type="checkbox" data-ai-access="${esc(u._id)}"${u.aiEnabled ? ' checked' : ''}> עוזר AI</label>` : ''}</div>`).join('') || '<p class="muted">אין עדיין משתמשים נוספים.</p>'}</div></section><section class="panel"><div class="section-heading"><div><h3>בדיקת התראות</h3><p>שליחת שלוש התראות בדיקה של Windows (אישור, שכירות וסיכום). ההתראות מסומנות כבדיקה ולא יוצרות שום נתון אמיתי. הן יקפצו 10 שניות אחרי הלחיצה, כך שאפשר לסגור את החלון ב־X ולבדוק שהן מגיעות גם כשהתוכנה מוסתרת. לחיצה על התראה מחזירה לתוכנה ופותחת את המסך המתאים.</p></div><button class="primary small-btn" id="testToasts">שליחת התראות בדיקה</button></div></section><section class="panel"><div class="section-heading"><div><h3>התראות לטלפון</h3><p>שליחת התראת בדיקה אחת לטלפון שממנו נכנסתם עכשיו (מסומנת כבדיקה, לא נתון אמיתי). דורש קודם הפעלת התראות בטלפון דרך הבאנר במסך ההתראות.</p></div><button class="primary small-btn" id="testPhonePush">שליחת התראת בדיקה לטלפון</button></div></section></section>`;
+  app.innerHTML = `<section class="welcome-row"><div><div class="eyebrow">ניהול החשבון</div><h2>הגדרות וצוות</h2><p>הגדירו את האישורים הנדרשים והחליטו למי יש גישה לכל סניף.</p></div></section><section class="settings-grid">${notificationPrefsPanelHtml()}<section class="panel"><div class="section-heading"><div><h3>סוגי אישורים</h3><p>לכל הסניפים או לסניף מסוים</p></div><button class="primary small-btn" id="newType">＋ סוג אישור</button></div><div class="settings-types" id="typeList">${state.types.map((type, i) => `<div class="settings-type"${i >= 7 ? ' data-extra-type hidden' : ''}><span>${esc(type.name)}<small>${type.branchId ? `רק ${esc(branchName(type.branchId))}` : 'כל הסניפים'}</small></span><button class="text-button danger-text" data-remove-type="${type._id}">הסרה</button></div>`).join('') || '<p class="muted">עדיין לא הוגדרו סוגי אישורים.</p>'}</div>${state.types.length > 7 ? `<button class="secondary small-btn full" id="toggleTypes">${collapseLabel(state.types.length - 7, false)}</button>` : ''}</section><section class="panel"><div class="section-heading"><div><h3>משתמשים</h3><p>לחצו על שם משתמש כדי לראות את הפרטים וההרשאות שלו.</p></div><button class="primary small-btn" id="newUser">＋ הוספת משתמש</button></div><div class="settings-types" id="userList">${users.map((u) => `<div class="settings-type"><button type="button" class="text-button team-user-name" aria-label="פרטי המשתמש ${esc(u.name)}" data-user-details="${esc(u._id)}"><span>${esc(u.name)}<small><bdi>${esc(u.email)}</bdi></small></span></button><b class="role-label">${teamRole(u)}${u.aiEnabled ? ' · AI' : ''}</b>${!isTeamOwner(u) ? `<label class="ai-access-switch"><input type="checkbox" data-ai-access="${esc(u._id)}"${u.aiEnabled ? ' checked' : ''}> עוזר AI</label>` : ''}</div>`).join('') || '<p class="muted">אין עדיין משתמשים נוספים.</p>'}</div></section><section class="panel"><div class="section-heading"><div><h3>בדיקת התראות</h3><p>שליחת שלוש התראות בדיקה של Windows (אישור, שכירות וסיכום). ההתראות מסומנות כבדיקה ולא יוצרות שום נתון אמיתי. הן יקפצו 10 שניות אחרי הלחיצה, כך שאפשר לסגור את החלון ב־X ולבדוק שהן מגיעות גם כשהתוכנה מוסתרת. לחיצה על התראה מחזירה לתוכנה ופותחת את המסך המתאים.</p></div><button class="primary small-btn" id="testToasts">שליחת התראות בדיקה</button></div></section><section class="panel"><div class="section-heading"><div><h3>התראות לטלפון</h3><p>שליחת התראת בדיקה אחת לטלפון שממנו נכנסתם עכשיו (מסומנת כבדיקה, לא נתון אמיתי). דורש קודם הפעלת התראות בטלפון דרך הבאנר במסך ההתראות.</p></div><button class="primary small-btn" id="testPhonePush">שליחת התראת בדיקה לטלפון</button></div></section></section>`;
   collapseList(document.getElementById('userList'), { itemSelector: '.settings-type', limit: LIST_LIMITS.row, key: 'users' });
   bindNotificationPrefs();
   document.getElementById('testToasts').onclick = runNotificationSelfTest;
@@ -2159,15 +2161,127 @@ const renderSettings = async () => {
   document.getElementById('newType').onclick = () => licenseTypeForm();
   document.getElementById('toggleTypes')?.addEventListener('click', (e) => { const rows = app.querySelectorAll('[data-extra-type]'); const open = rows[0]?.hidden; rows.forEach((r) => { r.hidden = !open; }); e.currentTarget.textContent = collapseLabel(state.types.length - 7, !!open); });
   app.querySelectorAll('[data-ai-access]').forEach((box) => box.onchange = async () => {
-    const on = box.checked; const name = box.closest('.settings-type')?.querySelector('span')?.firstChild?.textContent || '';
+    const on = box.checked; const name = box.closest('.settings-type')?.querySelector('.team-user-name span')?.firstChild?.textContent || '';
     if (!confirm(on ? `לאפשר ל${name} להשתמש בעוזר ה-AI?` : `לבטל את הגישה של ${name} לעוזר ה-AI?`)) { box.checked = !on; return; }
     box.disabled = true;
     try { await api(`/api/users/${box.dataset.aiAccess}/ai-access`, { method: 'PATCH', body: JSON.stringify({ aiEnabled: on }) }); toast(on ? 'הגישה לעוזר ה-AI הופעלה' : 'הגישה לעוזר ה-AI בוטלה', 'success'); await renderSettings(); }
     catch (error) { box.checked = !on; box.disabled = false; toast(error.message, 'danger'); }
   });
+  app.querySelectorAll('[data-user-details]').forEach((button) => button.onclick = () => {
+    const user = users.find((u) => u._id === button.dataset.userDetails);
+    if (user) showTeamUserDetails(user, button);
+  });
   document.getElementById('newUser').onclick = createUserForm;
   app.querySelectorAll('[data-remove-type]').forEach((button) => button.onclick = async () => { if (!confirm('להסיר את סוג האישור מהרשימה הפעילה? מסמכים שכבר הועלו יישמרו.')) return; try { await api(`/api/license-types/${button.dataset.removeType}`, { method: 'DELETE' }); await loadApp(); state.page = 'settings'; render(); } catch (error) { toast(error.message, 'danger'); } });
 };
+const isTeamOwner = (user) => String(user._id) === String(state.user.adminId || state.user._id) || (user.role === 'Admin' && !user.adminId);
+const teamRole = (user) => isTeamOwner(user) ? 'בעל החשבון' : user.role === 'Admin' ? 'מנהל שותף' : 'משתמש סניף';
+
+const showTeamUserDetails = (user, opener) => {
+  const mayDelete = !isTeamOwner(user) && String(user._id) !== String(state.user._id);
+  const branches = user.role === 'Admin' ? 'גישה לכל הסניפים' : (user.accessibleBranches || []).map((b) => b.name).join(', ') || 'ללא גישה לסניפים';
+  const values = [['שם', user.name], ['דוא״ל', user.email], ['תפקיד', teamRole(user)], ['גישה לסניפים', branches], ['עוזר AI', user.aiEnabled ? 'מופעל' : 'כבוי']];
+  const details = `<dl class="team-user-details">${values.map(([label, value]) => `<div><dt>${label}</dt><dd><bdi>${esc(value)}</bdi></dd></div>`).join('')}</dl>`;
+  const m = modal('פרטי משתמש', `${details}<div class="button-row">${mayDelete ? '<button type="button" class="secondary danger-text" data-delete-user>מחיקת משתמש</button>' : ''}<button type="button" class="secondary" data-done>סגירה</button></div>`, () => opener?.focus());
+  const dialog = m.wrap.querySelector('.modal');
+  dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true'); dialog.setAttribute('aria-label', 'פרטי משתמש');
+  const done = m.wrap.querySelector('[data-done]');
+  done.onclick = m.close;
+  done.focus();
+  const deleteButton = m.wrap.querySelector('[data-delete-user]');
+  if (deleteButton) deleteButton.onclick = () => { m.close(); confirmTeamUserDeletion(user, opener); };
+};
+
+const confirmTeamUserDeletion = (user, opener) => {
+  const m = modal('מחיקת משתמש לצמיתות', `<div class="form-grid team-delete-form">
+    <p>למחוק את החשבון של <strong>${esc(user.name)}</strong> (<bdi>${esc(user.email)}</bdi>)?</p>
+    <p data-first-step>פרטי החשבון וההרשאות יימחקו, והמשתמש ינותק מכל המכשירים. אפשר יהיה ליצור חשבון חדש באותה כתובת דוא״ל, בלי להעביר אליו את הנתונים הקודמים.</p>
+    <p class="muted" data-first-step>סניפים, אישורים, מסמכים ורישומי שכירות יישארו. אם יש משימות למשתמש, תבחרו מה לעשות בהן ותתבקשו לאשר שוב.</p>
+    <p class="danger-text" data-first-step><strong>אי אפשר לבטל את המחיקה.</strong></p>
+    <div data-shared-warning hidden></div>
+    <p class="danger-text" role="alert" data-delete-error hidden></p>
+    <p class="danger-text" aria-live="polite" data-task-delete-summary hidden></p>
+    <div class="button-row"><button type="button" class="danger" data-confirm>מחיקה לצמיתות</button><button type="button" class="secondary" data-cancel>ביטול</button></div>
+  </div>`, () => opener?.focus());
+  const dialog = m.wrap.querySelector('.modal');
+  dialog.classList.add('team-delete-dialog');
+  dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true'); dialog.setAttribute('aria-label', 'מחיקת משתמש לצמיתות');
+  const cancel = m.wrap.querySelector('[data-cancel]');
+  const confirmButton = m.wrap.querySelector('[data-confirm]');
+  const errorText = m.wrap.querySelector('[data-delete-error]');
+  const sharedWarning = m.wrap.querySelector('[data-shared-warning]');
+  const deleteSummary = m.wrap.querySelector('[data-task-delete-summary]');
+  let taskPlan;
+  cancel.onclick = m.close;
+  cancel.focus();
+  confirmButton.onclick = async () => {
+    const selections = taskPlan && [...sharedWarning.querySelectorAll('[data-task-plan-row]')].map((row) => ({
+      id: row.dataset.taskPlanRow, action: row.querySelector('[data-task-choice]').value, recipientId: row.querySelector('[data-task-recipient]').value,
+    }));
+    if (selections?.some((item) => !item.action || (item.action === 'transfer' && !item.recipientId))) {
+      errorText.textContent = 'בחרו פעולה לכל משימה, ובחרו משתמש יעד אם בחרתם להעביר אותה.';
+      errorText.hidden = false;
+      return;
+    }
+    confirmButton.disabled = true;
+    errorText.hidden = true;
+    try {
+      await api(`/api/users/${encodeURIComponent(user._id)}`, { method: 'DELETE', ...(taskPlan ? { body: JSON.stringify({ confirmTasks: taskPlan.confirmTasks, selections }) } : {}) });
+    } catch (error) {
+      if (!error.stale && m.wrap.isConnected) {
+        const preview = error.status === 409 && error.data?.preview;
+        if (preview) {
+          taskPlan = preview;
+          dialog.classList.add('team-delete-task-step');
+          dialog.querySelectorAll('[data-first-step]').forEach((el) => { el.hidden = true; });
+          sharedWarning.hidden = false;
+          const kinds = { personal: 'משימות אישיות', incoming: 'משימות שהוקצו למשתמש', outgoing: 'משימות שהמשתמש הקצה לאחרים' };
+          const actions = { delete: 'מחיקת המשימה לצמיתות', transfer: 'העברה למשתמש אחר', return: 'החזרה למי שהקצה', keep: 'שמירה אצל המשתמש הנוכחי' };
+          const selectOptions = (values, empty = 'בחרו פעולה') => `<option value="">${empty}</option>${values.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join('')}`;
+          const recipients = selectOptions(preview.candidates.map(({ id, name }) => [id, name]), 'בחירת משתמש יעד');
+          sharedWarning.innerHTML = `<strong>בחירת פעולה לכל משימה</strong><p>החשבון עדיין לא נמחק. תוכלו לבחור פעולה לקבוצה שלמה, ואז לשנות אותה בכל משימה בנפרד. משימות שהמשתמש יצר ונשמרות יעברו לניהול בעל החשבון.</p>${Object.entries(kinds).map(([kind, label]) => {
+            const items = preview.affected.filter((t) => t.kind === kind);
+            if (!items.length) return '';
+            const common = items[0].options.filter((option) => items.every((t) => t.options.includes(option)));
+            const choices = (options) => options.map((key) => [key, actions[key]]);
+            return `<fieldset class="team-task-plan"><legend>${label} (${items.length})</legend>${items.length > 1 ? `<label>פעולה לכל המשימות בקבוצה<select data-task-bulk>${selectOptions(choices(common), 'ללא בחירה קבוצתית')}</select></label><label data-bulk-recipient-label hidden>יעד לכל המשימות בקבוצה<select data-task-bulk-recipient>${recipients}</select></label>` : ''}${items.map((item) => `<div data-task-plan-row="${esc(item.id)}"><strong>${esc(item.title)}</strong><small>${taskStatusText(item.status)}${item.teammate ? ` · ${esc(item.teammate)}` : ''}</small><label>פעולה<select data-task-choice>${selectOptions(choices(item.options))}</select></label><label data-task-recipient-label hidden>משתמש יעד<select data-task-recipient>${recipients}</select></label></div>`).join('')}</fieldset>`;
+          }).join('')}<p class="muted">תוכן, סטטוס ותאריכים של משימות שנשמרות לא ישתנו.</p>`;
+          const updateDeleteSummary = () => {
+            const count = [...sharedWarning.querySelectorAll('[data-task-choice]')].filter((select) => select.value === 'delete').length;
+            deleteSummary.hidden = count === 0;
+            deleteSummary.textContent = count === 1 ? 'משימה אחת שסומנה תימחק לצמיתות יחד עם החשבון.' : `${count} משימות שסומנו יימחקו לצמיתות יחד עם החשבון.`;
+          };
+          updateDeleteSummary();
+          const showRecipient = (row) => { row.querySelector('[data-task-recipient-label]').hidden = row.querySelector('[data-task-choice]').value !== 'transfer'; };
+          sharedWarning.querySelectorAll('[data-task-plan-row]').forEach((row) => row.querySelector('[data-task-choice]').onchange = () => { showRecipient(row); updateDeleteSummary(); });
+          sharedWarning.querySelectorAll('.team-task-plan').forEach((group) => {
+            const bulk = group.querySelector('[data-task-bulk]');
+            if (!bulk) return;
+            const bulkRecipient = group.querySelector('[data-task-bulk-recipient]');
+            const rows = [...group.querySelectorAll('[data-task-plan-row]')];
+            bulk.onchange = () => {
+              group.querySelector('[data-bulk-recipient-label]').hidden = bulk.value !== 'transfer';
+              if (bulk.value) rows.forEach((row) => { row.querySelector('[data-task-choice]').value = bulk.value; if (bulk.value === 'transfer') row.querySelector('[data-task-recipient]').value = bulkRecipient.value; showRecipient(row); });
+              updateDeleteSummary();
+            };
+            bulkRecipient.onchange = () => rows.forEach((row) => { if (row.querySelector('[data-task-choice]').value === 'transfer') row.querySelector('[data-task-recipient]').value = bulkRecipient.value; });
+          });
+          confirmButton.textContent = 'אישור נוסף ומחיקת החשבון';
+          cancel.focus();
+        } else {
+          errorText.textContent = error.message;
+          errorText.hidden = false;
+        }
+        confirmButton.disabled = false;
+      }
+      return;
+    }
+    if (m.wrap.isConnected) m.close();
+    toast('המשתמש נמחק. אפשר להשתמש שוב בכתובת הדוא״ל.', 'success');
+    if (state.page === 'settings') await renderSettings();
+  };
+};
+
 const createUserForm = () => {
   const m = modal('הוספת משתמש', `<form id="userForm" class="form-grid"><label>שם מלא<input name="name" required></label><label>דוא״ל<input name="email" type="email" required></label><label>סיסמה ראשונית<input name="password" type="password" minlength="8" required></label><fieldset><legend>תפקיד</legend><label class="check-row"><input type="radio" name="role" value="Manager" checked>משתמש - צופה ומעדכן רק בסניפים שיסומנו</label><label class="check-row"><input type="radio" name="role" value="Admin">מנהל שותף - אותן ההרשאות ואותם הנתונים שלך, כולל כל הסניפים וההגדרות</label></fieldset><label class="check-row"><input type="checkbox" name="aiEnabled">אפשר שימוש בעוזר ה-AI</label><fieldset id="branchAccess"><legend>גישה לסניפים</legend>${state.branches.map((b) => `<label class="check-row"><input type="checkbox" name="branches" value="${b._id}">${esc(b.name)}</label>`).join('') || '<p class="muted">צריך ליצור סניף לפני הוספת משתמש.</p>'}</fieldset><button class="primary">יצירת משתמש</button></form>`);
   const branchAccess = m.wrap.querySelector('#branchAccess');

@@ -25,6 +25,7 @@ const userSchema = new mongoose.Schema({
     rentCharge: { type: Boolean, default: false },
     rentEnd: { type: Boolean, default: true },
   },
+  taskRevision: { type: Number, select: false },
   // last time the manager opened the tasks tab; powers the unseen-completions badge
   lastTasksViewedAt: { type: Date, default: null },
   // Bumped atomically with every password write (see passwordResetController).

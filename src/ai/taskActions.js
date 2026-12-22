@@ -1,3 +1,4 @@
+import { insertTeamTasks } from '../services/taskWrites.js';
 import express from 'express';
 import { body } from 'express-validator';
 import { protect } from '../middleware/authMiddleware.js';
@@ -180,7 +181,7 @@ const execute = async (user, adminId, doc, extra = {}) => {
       const managedIds = new Set(managed.map((u) => String(u._id)));
       const recipients = a.assignAll ? [...managedIds] : [...new Set(a.assigneeIds.map(String))];
       if (recipients.some((id) => !managedIds.has(id))) throw fail(400, 'אפשר להקצות משימה רק למשתמשים בחשבון.');
-      const created = await Task.insertMany(recipients.map((id) => ({ ...base, assignedTo: id === String(user._id) ? null : id })));
+      const created = await insertTeamTasks(recipients.map((id) => ({ ...base, assignedTo: id === String(user._id) ? null : id })));
       for (const task of created.filter((t) => t.assignedTo)) {
         await pushTaskEvent(`task-assign:${task._id}`, [task.assignedTo], {
           title: 'משימה חדשה',
@@ -194,7 +195,7 @@ const execute = async (user, adminId, doc, extra = {}) => {
     const existing = await Task.findOne({ aiProposalId: doc._id });
     if (existing) return { taskId: String(existing._id) };
     try {
-      const t = await Task.create({ ...base, aiProposalId: doc._id });
+      const [t] = await insertTeamTasks([{ ...base, aiProposalId: doc._id }]);
       return { taskId: String(t._id) };
     } catch (e) { if (e.code === 11000) { const t = await Task.findOne({ aiProposalId: doc._id }); return { taskId: String(t._id) }; } throw e; }
   }
@@ -204,7 +205,11 @@ const execute = async (user, adminId, doc, extra = {}) => {
   const isTaskAssignee = task.assignedTo && String(task.assignedTo) === String(user._id);
   if (!isTaskCreator && !(isTaskAssignee && a.type === 'close_task')) throw fail(403, 'רק מי שפתח את המשימה יכול לעדכן אותה.');
   if (task.title !== a.currentTitle || task.status !== a.currentStatus || (a.taskVersion && task.updatedAt?.toISOString() !== a.taskVersion)) throw fail(409, 'המשימה השתנתה מאז ההצעה. בקשו הצעה חדשה.');
-  if (a.type === 'delete_task') { await Task.deleteOne({ _id: task._id }); return { taskId: String(task._id), deleted: true }; }
+  if (a.type === 'delete_task') {
+    const removed = await Task.deleteOne({ _id: task._id, adminId, createdBy: task.createdBy, assignedTo: task.assignedTo, updatedAt: task.updatedAt });
+    if (!removed.deletedCount) throw fail(409, 'המשימה השתנתה מאז ההצעה. בקשו הצעה חדשה.');
+    return { taskId: String(task._id), deleted: true };
+  }
   const wasDone = task.status === 'Done';
   if (a.type === 'close_task') { task.status = 'Done'; task.completedAt = new Date(); }
   else { if (a.title !== undefined) task.title = a.title; if (a.notes !== undefined) task.notes = a.notes; if (a.dueDate || a.dueTime) {

@@ -1,4 +1,5 @@
 import Task from '../models/Task.js';
+import { insertTeamTasks } from '../services/taskWrites.js';
 import Branch from '../models/Branch.js';
 import { getAdminId } from '../utils/access.js';
 import User from '../models/User.js';
@@ -72,7 +73,7 @@ export const createTask = async (req, res) => {
   const docs = recipients === null
     ? [{ ...base, assignedTo: null }]
     : recipients.map((id) => ({ ...base, assignedTo: id === String(req.user._id) ? null : id }));
-  const created = await Task.insertMany(docs);
+  const created = await insertTeamTasks(docs);
   for (const task of created.filter((t) => t.assignedTo)) {
     await pushTaskEvent(`task-assign:${task._id}`, [task.assignedTo], {
       title: 'משימה חדשה',
@@ -128,7 +129,11 @@ export const updateTask = async (req, res) => {
     task.status = status;
     task.completedAt = status === 'Done' ? new Date() : null;
   }
-  await task.save();
+  const fields = Object.fromEntries(task.modifiedPaths().map((key) => [key, task.get(key)]));
+  if (Object.keys(fields).length) {
+    const changed = await Task.updateOne({ _id: task._id, adminId: task.adminId, createdBy: task.createdBy, assignedTo: task.assignedTo, updatedAt: task.updatedAt }, { $set: fields });
+    if (!changed.matchedCount) return res.status(409).json({ message: 'המשימה השתנתה. רעננו את הרשימה ונסו שוב.' });
+  }
   // Completion notice to the manager who assigned it, once per task.
   if (!wasDone && task.status === 'Done' && task.assignedTo && String(task.createdBy) !== String(task.assignedTo)) {
     const doer = await User.findById(task.assignedTo).select('name');
@@ -146,7 +151,8 @@ export const deleteTask = async (req, res) => {
   const task = await findVisibleTask(req, res);
   if (!task) return;
   if (String(task.createdBy) !== String(req.user._id)) return res.status(403).json({ message: 'רק מי שפתח את המשימה יכול למחוק אותה.' });
-  await task.deleteOne();
+  const removed = await Task.deleteOne({ _id: task._id, adminId: task.adminId, createdBy: task.createdBy, assignedTo: task.assignedTo, updatedAt: task.updatedAt });
+  if (!removed.deletedCount) return res.status(409).json({ message: 'המשימה השתנתה. רעננו את הרשימה ונסו שוב.' });
   res.json({ deleted: true });
 };
 
