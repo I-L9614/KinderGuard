@@ -19,6 +19,9 @@ describe('AI capability registry', () => {
     expect(actual.filter((r) => !listed.includes(r)), 'routes without an AI classification').toEqual([]);
     expect(listed.filter((r) => !actual.includes(r)), 'registry entries for routes that no longer exist').toEqual([]);
   });
+  it('keeps account deletion outside assistant capabilities', () => {
+    expect(AI_CAPABILITIES['DELETE /api/users/:id']).toMatchObject({ status: 'excluded', tier: 'permissions' });
+  });
   it('uses only known statuses and tiers; auth/security routes are never AI-enabled', () => {
     for (const [r, v] of Object.entries(AI_CAPABILITIES)) { expect(STATUSES).toContain(v.status); expect(TIERS).toContain(v.tier); if (v.tier === 'security') expect(v.status, r).toBe('excluded'); if (v.tier === 'permissions' && v.status === 'built') expect(v.stepUp, r).toBe(true); }
   });

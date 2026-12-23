@@ -637,30 +637,57 @@ describe('Rent grouped payments, annual frequency and actual-paid reporting', ()
     expect(branchRow.outstandingTotal).toBeGreaterThanOrEqual(4000); // includes the preserved handed cheque
   });
 
-  it('reports actual paid per authority and per branch with no double count, filtered by period', async () => {
-    const yearStart = `${israelParts().year}-01-01`;
-    const yearEnd = `${israelParts().year}-12-31`;
-    const report = await request(app).get(`/api/rent/reports/paid?from=${yearStart}&to=${yearEnd}`).set(auth()).expect(200);
-    const shafir = report.body.authorities.find((a) => a.authorityName === 'מועצה אזורית שפיר');
-    expect(shafir).toBeDefined();
-    // Branch sums add up exactly to the authority total
-    const branchSum = shafir.branches.reduce((s, b) => s + b.clearedTotal, 0);
-    expect(branchSum).toBe(shafir.clearedTotal);
-    expect(shafir.clearedCheque + shafir.clearedTransfer).toBe(shafir.clearedTotal);
-    // Every cleared shekel in the DB appears exactly once: the report's
-    // per-branch numbers equal direct DB sums per branch (the grouped cheque's
-    // 8,300/6,100 allocations land under their own branches, not twice).
-    const cleared = await RentPayment.find({ status: 'Cleared' });
-    const dbSum = (name) => cleared.filter((p) => p.branchName === name).reduce((sum, p) => sum + p.amount, 0);
-    const shemesh = shafir.branches.find((b) => b.branchName === 'גן שמש');
-    const yam = shafir.branches.find((b) => b.branchName === 'גן ים');
-    expect(shemesh.clearedTotal).toBe(dbSum('גן שמש'));
-    expect(yam.clearedTotal).toBe(dbSum('גן ים'));
-    expect(shemesh.clearedTotal).toBeGreaterThanOrEqual(8300 + 2000); // includes both grouped payments
-    expect(yam.clearedTotal).toBeGreaterThanOrEqual(6100);
-    // Period filter excludes payments outside the window
-    const narrow = await request(app).get('/api/rent/reports/paid?from=2030-01-01&to=2030-12-31').set(auth()).expect(200);
-    expect(narrow.body.authorities).toHaveLength(0);
+  it('separates scheduled and actual dates across year end and counts grouped allocations once', async () => {
+    const id = () => new mongoose.Types.ObjectId();
+    const reportAuthorityId = id();
+    const groupId = id();
+    const year = 'from=2026-01-01&to=2026-12-31';
+    const query = `/api/rent/reports/paid?authorityId=${reportAuthorityId}&${year}`;
+    const lastIsraelInstant = new Date('2026-12-31T21:59:59.999Z');
+    const firstIsraelInstant = new Date('2026-12-31T22:00:00.000Z');
+    const payment = (idForBranch, amount, dueDay, method, fields) => ({
+      adminId, authorityId: reportAuthorityId, authorityName: 'רשות לבדיקת דוח',
+      agreementId: id(), branchId: idForBranch, dueDate: new Date(dueDay), amount, method, ...fields,
+    });
+    const cleared = (clearedAt) => ({ status: 'Cleared', clearedAt });
+    try {
+      await RentPayment.insertMany([
+        payment(branchId, 8300, '2027-01-03', 'cheque', { ...cleared(lastIsraelInstant), groupId }),
+        payment(branchBId, 6100, '2027-01-03', 'cheque', { ...cleared(lastIsraelInstant), groupId }),
+        payment(branchId, 1500, '2026-01-01', 'transfer', cleared(lastIsraelInstant)),
+        payment(branchId, 2000, '2026-12-31', 'transfer', cleared(firstIsraelInstant)),
+        payment(branchBId, 4000, '2026-12-31', 'cheque', { status: 'Handed' }),
+        payment(branchId, 9000, '2026-12-31', 'cheque', { status: 'Cancelled' }),
+      ]);
+      const summary = (body) => {
+        expect(body.authorities).toHaveLength(1);
+        const [row] = body.authorities;
+        expect(row.authorityId).toBe(String(reportAuthorityId));
+        const branches = Object.fromEntries(row.branches.map((b) => [b.branchId, b]));
+        expect(Object.keys(branches)).toHaveLength(2);
+        return [row, branches[String(branchId)], branches[String(branchBId)]];
+      };
+
+      const due = (await request(app).get(query).set(auth()).expect(200)).body;
+      expect(due.dateField).toBe('due'); // The default filters on scheduled calendar days.
+      const [dueTotal, dueA, dueB] = summary(due);
+      expect(dueTotal).toMatchObject({ clearedTotal: 3500, clearedCheque: 0, clearedTransfer: 3500, outstandingTotal: 4000 });
+      expect(dueA).toMatchObject({ clearedTotal: 3500, outstandingTotal: 0, paymentCount: 2 });
+      expect(dueB).toMatchObject({ clearedTotal: 0, outstandingTotal: 4000, paymentCount: 1 });
+
+      const actual = (await request(app).get(`${query}&dateField=cleared`).set(auth()).expect(200)).body;
+      expect(actual.dateField).toBe('cleared');
+      const [actualTotal, actualA, actualB] = summary(actual);
+      expect(actualTotal).toMatchObject({ clearedTotal: 15900, clearedCheque: 14400, clearedTransfer: 1500, outstandingTotal: 0 });
+      expect(actualA).toMatchObject({ clearedTotal: 9800, outstandingTotal: 0, paymentCount: 2 });
+      expect(actualB).toMatchObject({ clearedTotal: 6100, outstandingTotal: 0, paymentCount: 1 });
+
+      const january = await request(app).get(`/api/rent/reports/paid?authorityId=${reportAuthorityId}&from=2027-01-01&to=2027-01-01&dateField=cleared`).set(auth()).expect(200);
+      expect(january.body.authorities).toHaveLength(1);
+      expect(january.body.authorities[0]).toMatchObject({ clearedTotal: 2000, clearedCheque: 0, clearedTransfer: 2000, outstandingTotal: 0 });
+    } finally {
+      await RentPayment.deleteMany({ adminId, authorityId: reportAuthorityId });
+    }
   });
 
   it('keeps grouped payments and reports admin-only', async () => {

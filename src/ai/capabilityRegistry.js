@@ -80,6 +80,7 @@ export const AI_CAPABILITIES = {
   'PUT /api/users/me/notification-prefs': { status: 'excluded', tier: 'normal', covers: 'each user own notification choice is changed in settings only, not through the assistant' },
   'PATCH /api/users/:id/ai-access': { status: 'excluded', tier: 'permissions', note: 'admin screen switch for the AI permission of an existing user; deliberately not reachable through the assistant itself' },
   'POST /api/users': { status: 'built', tier: 'permissions', stepUp: true, covers: 'create user: name, email, role, branches, AI flag, initial password typed on the secure card' },
+  'DELETE /api/users/:id': { status: 'excluded', tier: 'permissions', note: 'admin screen only; account deletion and any task choices are deliberately unavailable through the assistant' },
 };
 // AI-router routes (not app routes): kept apart so the app-route coverage gate stays exact, but listed in the matrix.
 export const AI_ROUTER_CAPABILITIES = {
