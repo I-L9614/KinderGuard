@@ -462,3 +462,25 @@ input.switch:disabled{opacity:.6}
 .team-delete-task-step [data-shared-warning] { min-height: 0; overflow: auto; overscroll-behavior: contain; padding-inline-end: 0.2rem; }
 .team-delete-task-step [data-shared-warning] > p { margin: 0.45rem 0; }
 .team-delete-task-step .button-row { border-top: 1px solid var(--line); padding-top: 0.75rem; flex-wrap: wrap; }
+
+/* Launch screen inside the Android app (see launch.js). The mark is the same
+   300dp logo the app's native launch screen draws on the same colour, so the
+   switch from one to the other is invisible. Inert on the website and desktop. */
+.kg-launch { display: none; }
+html.kg-launching .kg-launch {
+  display: flex;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  align-items: center;
+  justify-content: center;
+  background: #10231f;
+}
+html.kg-launching, html.kg-launching body { background: #10231f; }
+.kg-launch__mark { display: block; width: 300px; height: 300px; }
+.kg-launch__orbit { transform-box: view-box; transform-origin: 306px 222px; animation: kg-launch-orbit .62s cubic-bezier(.33, .02, .24, 1) .06s 1 both; }
+.kg-launch__dot { transform-box: fill-box; transform-origin: center; animation: kg-launch-land .14s ease-out .68s 1 both; }
+.kg-launch--out { opacity: 0; transition: opacity .3s ease; }
+@keyframes kg-launch-orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes kg-launch-land { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .kg-launch__orbit, .kg-launch__dot { animation: none; } }

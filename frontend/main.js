@@ -2458,8 +2458,14 @@ if (androidShell) {
   }).catch(() => {});
 }
 const resetLinkMatch = location.hash.match(/^#reset=([0-9a-f]{64})$/);
+// The Android app's launch logo stays up until this first screen is on the page
+// (launch.js). Every path below has rendered something by the time it settles.
+const releaseLaunch = () => window.kgLaunchRelease?.();
 if (resetLinkMatch) {
   renderReset(resetLinkMatch[1]);
+  releaseLaunch();
 } else {
-  loadApp().catch((error) => { renderAuth(); toast(error.message || 'לא ניתן לפתוח את KinderGuard כרגע.', 'danger'); });
+  loadApp()
+    .catch((error) => { renderAuth(); toast(error.message || 'לא ניתן לפתוח את KinderGuard כרגע.', 'danger'); })
+    .finally(releaseLaunch);
 }
